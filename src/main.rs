@@ -20,6 +20,7 @@ mod morning;
 #[cfg(feature = "dev")]
 mod devpage;
 mod eq;
+mod b64;
 mod fsx;
 mod google;
 mod hello;
@@ -38,6 +39,8 @@ mod probe;
 mod player;
 mod report;
 mod sc;
+mod yt;
+mod library;
 mod settings;
 mod sha256;
 mod stats;
@@ -477,9 +480,9 @@ fn find_playlist<'a>(lists: &'a [sc::PlaylistInfo], name: &str) -> Option<&'a sc
 
 /// Finds one of the account's playlists by (part of) its name.
 fn my_playlist(client: &Client, name: &str) -> sc::Res<Vec<Track>> {
-    let lists = client.library()?;
+    let lists = library::library_all(client, false)?;
     match find_playlist(&lists, name) {
-        Some(p) => client.open_playlist(&p.id, &p.link),
+        Some(p) => library::open_playlist(client, &p.id, &p.link),
         None => Err(format!("в ваших плейлистах нет «{name}»").into()),
     }
 }
@@ -673,6 +676,13 @@ impl Controller {
         settings["pomo_on_break"] = self.settings.pomo_on_break.clone().into();
         settings["pomo_on_done"] = self.settings.pomo_on_done.clone().into();
         settings["g_on"] = self.settings.g_on.into();
+        settings["features_later"] = self.settings.features_later.clone().into();
+        settings["yt_on"] = self.settings.yt_on.into();
+        settings["yt_proxy"] = self.settings.masked_youtube_proxy().into();
+        settings["yt_library"] = yt::signed_in().into();
+        settings["yt_revoked"] = yt::revoked().into();
+        settings["yt_login"] = yt::login();
+        settings["yt_health"] = yt::health().into();
         settings["g_client_id"] = self.settings.g_client_id.clone().into();
         settings["g_client_secret"] = if self.settings.g_client_secret.is_empty() { String::new() } else { "••••••••".into() }.into();
         settings["g_connected"] = (!self.settings.g_refresh.is_empty()).into();
@@ -1005,6 +1015,7 @@ impl Controller {
         }
         new.plan_mode = new.plan_mode().into();
         new.home_hidden.retain(|w| settings::HOME_WIDGETS.contains(&w.as_str()));
+        new.tidy_later();
         new.home_order.retain(|w| settings::HOME_WIDGETS.contains(&w.as_str()));
         // Not only neighbours: «a, b, a» kept the second «a» (a widget shown twice).
         let mut seen = std::collections::HashSet::new();
@@ -1145,7 +1156,15 @@ impl Controller {
         new.bypass = self.settings.bypass.clone();
         new.zapret_args = self.settings.zapret_args.clone();
         new.bypass_manual = self.settings.bypass_manual;
+        let new = new.with_real_youtube_proxy(&self.settings);
+        let mut new = new;
+        let youtube_changed = new.youtube_through_zapret() != self.settings.youtube_through_zapret();
+        yt::configure(new.youtube_way());
         let bypass_changed = new.active_bypass() != self.settings.active_bypass();
+        if youtube_changed && !bypass_changed && zapret::is_zapret(new.active_bypass()) {
+            // The list of addresses zapret touches is given to it at its start.
+            zapret::restore(&self.dir, new.active_bypass(), &new.zapret_args);
+        }
         if bypass_changed {
             bypass::set(bypass_strategy(new.active_bypass()));
             zapret::restore(&self.dir, new.active_bypass(), &new.zapret_args);
@@ -1633,7 +1652,7 @@ impl Controller {
             "ms": self.flags.as_ref().map_or(0, |f| f.position_ms.load(Ordering::Acquire)),
             "at": now,
         });
-        let _ = settings::write_synced(&self.dir.join("resume.json"), v.to_string().as_bytes());
+        let _ = fsx::write_synced(&self.dir.join("resume.json"), v.to_string().as_bytes());
     }
 
     /// At start: music that was playing under 20 minutes ago goes on.
@@ -1798,14 +1817,14 @@ impl Controller {
             self.publish();
             return;
         };
-        let id = last.id;
+        let last = last.clone();
         self.halt();
         self.publish();
         let token = self.generation;
         let client = self.client.clone();
         let tx = self.tx.clone();
         thread::spawn(move || {
-            let _ = tx.send(Cmd::Related(token, client.related(id)));
+            let _ = tx.send(Cmd::Related(token, library::related_to(&client, &last)));
         });
     }
 
@@ -1891,7 +1910,12 @@ impl Controller {
     fn set_like(&self, id: u64, on: bool, reply: Option<Sender<String>>) {
         let client = self.client.clone();
         let tx = self.tx.clone();
-        thread::spawn(move || match client.set_like(id, on) {
+        // The like goes to the service the track is from.
+        let video = self.queue.iter().chain(&self.results).find(|t| t.id == id).and_then(|t| t.yt.clone());
+        if video.is_none() && yt::is_ours(id) {
+            return respond(reply, "error: этого трека уже нет в очереди", None);
+        }
+        thread::spawn(move || match library::like_on(&client, id, video.as_deref(), on) {
             Ok(()) => {
                 let _ = tx.send(Cmd::LikeChanged(id, on));
                 let (text, speech) = if on {
@@ -1913,7 +1937,7 @@ impl Controller {
         match intent {
             Intent::Likes => {
                 self.asked = Some(("Мои лайки".into(), "likes".into()));
-                self.fetch("лайки".into(), reply, |c| c.likes())
+                self.fetch("лайки".into(), reply, library::all_likes)
             }
             Intent::MyPlaylist(name) => {
                 self.asked = Some((format!("Мой плейлист «{name}»"), format!("myplaylist {name}")));
@@ -1946,7 +1970,7 @@ impl Controller {
                 // «Включи плейлист X»: the account's own playlists first, then SoundCloud search.
                 self.asked = Some((format!("Плейлист «{q}»"), format!("playlist {q}")));
                 let query = q.clone();
-                let mine = self.client.has_token();
+                let mine = self.client.has_token() || yt::signed_in();
                 self.fetch(q, reply, move |c| {
                     if mine {
                         if let Ok(tracks) = my_playlist(c, &query) {
@@ -2037,8 +2061,8 @@ impl Controller {
                 let text = if on { "Буду повторять этот трек" } else { "Повтор выключен" };
                 respond(reply, &format!("OK: {text}"), Some(text.into()));
             }
-            Intent::Similar => match self.current().map(|t| t.id) {
-                Some(id) => self.fetch("похожие".into(), reply, move |c| c.related(id)),
+            Intent::Similar => match self.current().cloned() {
+                Some(t) => self.fetch("похожие".into(), reply, move |c| library::related_to(c, &t)),
                 None => respond(reply, "error: сейчас ничего не играет", None),
             },
             Intent::Pc(action) => {
@@ -2516,6 +2540,70 @@ impl Controller {
         let arg = arg.trim().to_owned();
         let on_off = |a: &str| !matches!(a, "off" | "0" | "false" | "выкл");
         match cmd {
+            // «Войти в YouTube»: «youtube login» gives a code to type at google.com/device and
+            // waits for it in the background; «youtube off» forgets the sign-in.
+            "youtube" => match arg.as_str() {
+                "login" => {
+                    let (tx, client) = (self.tx.clone(), self.client.clone());
+                    thread::spawn(move || {
+                        let agent = yt::via(&client.agent());
+                        let code = match yt::start_login(&agent) {
+                            Ok(c) => c,
+                            Err(e) => return send_to(&reply, format!("error: {e}")),
+                        };
+                        yt::set_login(serde_json::json!({ "code": code.user, "url": code.url }));
+                        send_to(&reply, serde_json::json!({ "code": code.user, "url": code.url, "minutes": code.lasts / 60 }).to_string());
+                        let (started, mut every) = (std::time::Instant::now(), code.every);
+                        let outcome = loop {
+                            thread::sleep(Duration::from_secs(every));
+                            // Asked for anew, or cancelled: this one is no longer waited for.
+                            if yt::login()["code"].as_str() != Some(code.user.as_str()) {
+                                return;
+                            }
+                            if started.elapsed().as_secs() > code.lasts {
+                                break Err("код устарел — нажмите «Войти в YouTube» ещё раз".to_owned());
+                            }
+                            match yt::poll_login(&agent, &code) {
+                                yt::Poll::Waiting => {}
+                                yt::Poll::Slower => every += 5,
+                                yt::Poll::Done(refresh) => break Ok(refresh),
+                                yt::Poll::Failed(e) => break Err(e),
+                            }
+                        };
+                        yt::set_login(match outcome {
+                            Ok(refresh) => {
+                                let (rtx, rrx) = mpsc::channel();
+                                let _ = tx.send(Cmd::Settings(serde_json::json!({ "yt_refresh": refresh, "yt_on": true }), rtx));
+                                let _ = rrx.recv_timeout(Duration::from_secs(10));
+                                eprintln!("youtube: signed in");
+                                serde_json::Value::Null
+                            }
+                            Err(e) => {
+                                eprintln!("youtube: sign-in: {e}");
+                                serde_json::json!({ "error": e })
+                            }
+                        });
+                    });
+                }
+                "cancel" => {
+                    yt::set_login(serde_json::Value::Null);
+                    send_to(&reply, "OK".into());
+                }
+                "off" => {
+                    yt::set_login(serde_json::Value::Null);
+                    let new = self.settings.without_youtube_login();
+                    let r = self.apply_settings(new);
+                    send_to(&reply, if r.starts_with("error") { r } else { "OK: вход в YouTube убран с колонки".into() });
+                }
+                _ => send_to(&reply, "usage: youtube login | cancel | off".into()),
+            },
+            "play" | "replay" if yt::parse_link(&arg).is_some_and(|_| arg.contains("://")) => {
+                let Some(link) = yt::parse_link(&arg) else { return };
+                if cmd == "play" {
+                    self.asked = Some(("Ссылка YouTube".into(), format!("play {arg}")));
+                }
+                self.fetch("ссылку YouTube".into(), Some(reply), move |c| Ok(yt::load(&yt::via(&c.agent()), &link)?));
+            }
             "play" if arg.starts_with("https://") => {
                 // «Поделиться» adds ?utm_source=…: not part of the link.
                 let link = clean_link(&arg);
@@ -3489,7 +3577,7 @@ impl Controller {
                     let name = link.trim_end_matches('/').rsplit('/').next().unwrap_or("").replace('-', " ");
                     self.asked = Some((format!("Плейлист «{name}»"), format!("openpl {id} {link}")));
                 }
-                self.fetch(label, Some(reply), move |c| c.open_playlist(&id, &link));
+                self.fetch(label, Some(reply), move |c| library::open_playlist(c, &id, &link));
             }
             "goto" => match arg.parse::<usize>() {
                 Ok(i) if i < self.queue.len() => {
@@ -3569,7 +3657,8 @@ impl Controller {
                             let liked = self.liked.clone();
                             thread::spawn(move || {
                                 let r = match client.search_all(&arg) {
-                                    Ok((tracks, lists)) => {
+                                    Ok((tracks, mut lists)) => {
+                                        lists.splice(0..0, library::youtube_lists(&client).into_iter().filter(|p| library::named_like(&p.title, &arg)));
                                         let json = serde_json::json!({
                                             "tracks": tracks.iter().map(|t| serde_json::json!({
                                                 "name": t.name(),
@@ -3612,7 +3701,7 @@ impl Controller {
                         "library" => {
                             let client = self.client.clone();
                             thread::spawn(move || {
-                                let r = match client.library_with_covers() {
+                                let r = match library::library_all(&client, true) {
                                     Ok(lists) => serde_json::json!({"playlists": lists}).to_string(),
                                     Err(e) => serde_json::json!({"error": e.to_string()}).to_string(),
                                 };
@@ -3649,7 +3738,8 @@ impl Controller {
                             self.retries = retries;
                         }
                         Outcome::Failed(e) if e.starts_with("alsa") => self.audio_failed(&e, position),
-                        Outcome::Failed(e) if self.retries < 3 => {
+                        // YouTube said no: asking again only makes it surer of a robot.
+                        Outcome::Failed(e) if self.retries < 3 && !e.starts_with(yt::REFUSED) => {
                             // Same track again, from where it stopped, instead of skipping it.
                             self.retries += 1;
                             let resume = position.saturating_sub(2_000);
@@ -3668,7 +3758,11 @@ impl Controller {
                             self.failures += 1;
                             if self.failures >= 5 {
                                 eprintln!("too many failures in a row; stopping");
-                                alice::say("Не получается включить треки. Проверьте прокси на странице саундя".into());
+                                alice::say(if e.starts_with(yt::REFUSED) {
+                                    "Ютуб сейчас не отдаёт музыку. Подробности на странице саундя"
+                                } else {
+                                    "Не получается включить треки. Проверьте прокси на странице саундя"
+                                }.into());
                                 self.halt();
                                 self.publish();
                             } else {
@@ -4256,6 +4350,7 @@ fn daemon() {
     // Started by Luna: its media provider (pause/resume/next from Luna).
     luna::run(tx.clone(), shared.clone());
     // zapret (nfqws) with the saved strategy, before anything talks to SoundCloud.
+    yt::configure(settings.youtube_way());
     zapret::restore(&dir, settings.active_bypass(), &settings.zapret_args);
     // «Громкость голоса Алисы»: a volume left lowered by a crash comes back first.
     voice::recover();
@@ -4478,6 +4573,16 @@ fn main() {
                 1
             }
         },
+        // «soundya ytcheck [video id]»: every step from YouTube's answer to the first bytes of
+        // sound, each with what it got or why not. Plays nothing and does not touch the daemon.
+        "ytcheck" => {
+            let settings = Settings::load(&state_dir());
+            yt::configure(settings.youtube_way());
+            for line in yt::check(&yt::via(&client().agent()), if rest.is_empty() { "jNQXAC9IVRw" } else { rest.trim() }) {
+                println!("{line}");
+            }
+            0
+        }
         "once" => {
             // Plays the first search result directly, without the daemon (for testing).
             let c = client();
@@ -4591,5 +4696,17 @@ mod macro_tests {
         assert_eq!(super::login_state(true, false, false, true), "offline", "SoundCloud not reached: said, not «checking» for ever");
         assert_eq!(super::login_state(false, true, false, true), "none");
         assert_eq!(super::norm_phrase("Алиса, Включи вечерний режим, пожалуйста!"), "включи вечерний режим");
+    }
+}
+
+#[cfg(test)]
+mod combine_tests {
+    use super::*;
+
+    #[test]
+    fn a_youtube_playlist_is_found_by_its_spoken_name() {
+        // «Включи плейлист работа» finds it like any other.
+        let lists = [library::youtube_list(yt::Playlist { id: "PLabc".into(), title: "Работа".into(), count: 42, cover: None })];
+        assert_eq!(find_playlist(&lists, "работа").map(|p| p.id.as_str()), Some("yt:PLabc"));
     }
 }

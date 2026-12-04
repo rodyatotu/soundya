@@ -857,6 +857,11 @@
     background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 55%, #2a1840), #1a1426); color: #fff; margin-bottom: 6px;
     box-shadow: 0 4px 14px rgba(0, 0, 0, .18); transition: transform .15s; }
   .card .cv img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .card .cv { position: relative; }
+  .ytcode { font-size: 30px; font-weight: 800; letter-spacing: .14em; text-align: center; padding: 14px; margin: 8px 0; border-radius: 16px;
+    font-variant-numeric: tabular-nums; background: var(--field, rgba(127, 127, 127, .12)); user-select: all; }
+  .srcmark { position: absolute; left: 6px; bottom: 6px; padding: 2px 6px; border-radius: 6px; font-size: 10px; font-weight: 600;
+    letter-spacing: .02em; color: #fff; background: rgba(0, 0, 0, .62); }
   .card .cv svg { width: 38%; height: 38%; opacity: .9; }
   .card:hover .cv { transform: translateY(-2px); }
   .card b { font-size: 13px; font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
@@ -1466,7 +1471,7 @@
   <section class="tab" id="tab-settings">
     <div class="subnav" role="tablist" aria-label="Разделы настроек">
       <button data-sub="net" class="on">Соединение</button>
-      <button data-sub="account">Аккаунт</button>
+      <button data-sub="account">Аккаунты</button>
       <button data-sub="speaker">Колонка</button>
       <button data-sub="light">Ambilight</button>
       <button data-sub="devices">Устройства</button>
@@ -1620,6 +1625,31 @@
     </div>
     <div class="msg" id="loginmsg"></div>
     <button class="link bugbtn" onclick="openReport('soundcloud')">Сообщить об ошибке</button>
+    <h2 class="section">Аккаунт YouTube</h2>
+    <label class="check"><input type="checkbox" id="yton" onchange="saveYoutube()"><span>YouTube в общей музыке — эксперимент
+      <small>Ссылки и плейлисты YouTube и YouTube Music играют в той же очереди, что и SoundCloud. Только звук, без видео. Там, где провайдер закрывает YouTube, трек может начаться с задержкой или оборваться.</small></span></label>
+    <label class="field" id="ytproxyfield">Прокси для YouTube
+      <input type="text" class="secret" id="ytproxy" placeholder="socks5://логин:пароль@адрес:порт или адрес:порт" autocomplete="off" spellcheck="false"
+        onkeydown="if (event.key === 'Enter') saveYoutubeProxy()"></label>
+    <p class="hint" id="ytproxyhint">Необязателен: без него YouTube идёт так же, как SoundCloud, — через обход блокировок. Если вписать, через прокси пойдёт только YouTube: так надёжнее там, где YouTube закрыт.</p>
+    <div class="row" id="ytproxyrow"><button onclick="saveYoutubeProxy()">Сохранить прокси</button></div>
+    <p class="hint" id="ytstate"></p>
+    <div id="ytcodebox" hidden>
+      <p class="hint">Откройте <a id="yturl" href="https://www.google.com/device" target="_blank" rel="noopener">google.com/device</a> на телефоне или компьютере
+        и введите код. Страница сама увидит, что вход состоялся.</p>
+      <div class="ytcode" id="ytcode"></div>
+      <div class="row"><button onclick="youtubeCancel()">Отмена</button></div>
+    </div>
+    <div class="row" id="ytconnect" hidden><button class="primary" onclick="youtubeLogin()">Войти в YouTube</button></div>
+    <details class="guide" id="ytwhy" hidden><summary>Что это за вход</summary>
+      <p class="hint">Так входят телевизоры: колонка представляется приложением YouTube для ТВ, вы подтверждаете её кодом. Свой ключ Google не нужен.
+        После входа доступны ваши плейлисты (и закрытые), «Понравившиеся» и лайки.</p>
+      <p class="hint">Важно: это вход Google, а не soundya — Google может его отключить, и его правилами такое использование не предусмотрено.
+        Доступ выдаётся ко всему YouTube-аккаунту. Если не хотите рисковать основным аккаунтом — войдите отдельным.
+        Открытые плейлисты и ссылки играют и без входа. Отозвать доступ: myaccount.google.com → «Безопасность» → «Сторонние приложения».</p>
+    </details>
+    <div class="row" id="ytoutrow" hidden><button onclick="youtubeOff()">Выйти из YouTube на колонке</button></div>
+    <div class="msg" id="ytmsg"></div>
 
     </div>
     <div class="sub" data-sub="speaker">
@@ -1654,6 +1684,11 @@
     <div class="msg" id="featmsg"></div>
 
     <h2 class="section">Колонка</h2>
+    <div id="laterbox" hidden>
+      <div class="field">Отложено при установке</div>
+      <p class="hint">Вы выбрали «Позже» в установщике. Всё уже на колонке — включается одним нажатием.</p>
+      <div id="laterlist"></div>
+    </div>
     <div class="field">Музыка по умолчанию</div>
     <div class="seg" id="musicdefault" role="radiogroup">
       <button data-music="soundcloud" role="radio">SoundCloud</button>
@@ -3785,7 +3820,7 @@ function card(art, title, sub, onclick, glyph) {
   const b = document.createElement('button'); b.className = 'card'; b.type = 'button'; b.onclick = onclick; b.title = title;
   const c = document.createElement('div'); c.className = 'cv';
   const src = artUrl(art);
-  if (src || /^https:\/\/[a-z0-9]+\.sndcdn\.com\//.test(art || '')) c.appendChild(coverImg(art, src));
+  if (src || /^https:\/\/([a-z0-9]+\.sndcdn\.com|i\d?\.ytimg\.com)\//.test(art || '')) c.appendChild(coverImg(art, src));
   else c.innerHTML = glyph || '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>';
   const t = document.createElement('b'); t.textContent = title;
   const sm = document.createElement('small'); sm.textContent = sub || '';
@@ -3793,11 +3828,15 @@ function card(art, title, sub, onclick, glyph) {
   return b;
 }
 function plCard(p, msgEl) {
-  return card(p.art, p.title || '(без названия)', p.user || (p.count ? p.count + ' тр.' : ''), async () => {
+  const yt = p.source === 'yt';
+  const c = card(p.art, p.title || '(без названия)', yt && p.count ? p.count + ' тр.' : p.user || (p.count ? p.count + ' тр.' : ''), async () => {
     busy(msgEl, 'Загружаю «' + p.title + '»…');
     show(msgEl, await post('/api/cmd', 'openpl ' + p.id + ' ' + (p.link || '')));
     refresh();
   });
+  // One library for every service: where a playlist is from is a small mark, not a section.
+  if (yt) { const m = document.createElement('span'); m.className = 'srcmark'; m.textContent = 'YouTube'; c.firstChild.appendChild(m); }
+  return c;
 }
 // title, cards; opts.play: the title plays it all; «Все» opens the whole list.
 function shelf(title, cards, opts = {}) {
@@ -5806,6 +5845,75 @@ const MUSIC_HINT = {
 async function saveLevelMusic() {
   show($('spkmsg'), await post('/api/settings', JSON.stringify({ level_music: $('levelmusic').checked })));
 }
+// «Позже» from the installer: a line per feature until it is switched on or dismissed.
+const LATER = {
+  airplay: ['AirPlay', { airplay: true }], bypass: ['Обход блокировок', null], youtube: ['YouTube', { yt_on: true }],
+  pc: ['Управление компьютером', { pc_on: true }], tv: ['Телевизор и проектор', { tv_on: true }], planner: ['Планы и напоминания', { planner_on: true }],
+  telegram: ['Telegram', { tg_on: true }], display: ['Экран колонки', { display_on: true }], morning: ['Утренняя сводка', { morning_on: true }],
+};
+let laterSig = null;
+function renderLater(s) {
+  const list = (s.features_later || []).filter(k => LATER[k]);
+  const sig = list.join(',');
+  if (sig === laterSig) return;
+  laterSig = sig;
+  $('laterbox').hidden = !list.length;
+  $('laterlist').replaceChildren(...list.map(k => {
+    const row = document.createElement('div'); row.className = 'row';
+    const name = document.createElement('span'); name.textContent = LATER[k][0]; name.style.flex = '2 1 160px'; name.style.alignSelf = 'center';
+    const on = document.createElement('button'); on.className = 'primary'; on.textContent = 'Включить';
+    const no = document.createElement('button'); no.textContent = 'Не нужно';
+    const rest = () => (settings.features_later || []).filter(x => x !== k);
+    on.onclick = async () => {
+      on.disabled = true;
+      // The bypass is not a switch: the speaker has to find the way that works here.
+      const r = LATER[k][1] ? await post('/api/settings', JSON.stringify({ ...LATER[k][1], features_later: rest() }))
+        : (await post('/api/settings', JSON.stringify({ features_later: rest() })), await post('/api/cmd', 'bypass auto'));
+      show($('spkmsg'), r); settingsLoaded = false; refresh();
+    };
+    no.onclick = async () => { show($('spkmsg'), await post('/api/settings', JSON.stringify({ features_later: rest() }))); refresh(); };
+    row.append(name, on, no);
+    return row;
+  }));
+}
+async function saveYoutube() {
+  show($('ytmsg'), await post('/api/settings', JSON.stringify({ yt_on: $('yton').checked })));
+  refresh();
+}
+function renderYoutube(s) {
+  if (document.activeElement !== $('yton')) $('yton').checked = !!s.yt_on;
+  const health = { works: 'Звук идёт.', signin: 'YouTube сейчас не отдаёт звук с этого адреса: просит подтвердить, что это не робот.',
+    broken: 'YouTube что-то поменял, звук не открывается: нужна новая версия soundya.' }[s.yt_health] || '';
+  const login = s.yt_login || {};
+  const lib = s.yt_library ? 'Вход выполнен: плейлисты и лайки подключены.' : s.yt_revoked ? 'Вход отозван в аккаунте Google — войдите заново.'
+    : login.error ? 'Вход не получился: ' + login.error + '.' : 'Без входа: играют ссылки и открытые плейлисты.';
+  $('ytstate').textContent = s.yt_on ? (lib + ' ' + health).trim() : 'Выключен.';
+  $('ytstate').classList.toggle('err', !!s.yt_on && (s.yt_health === 'signin' || s.yt_health === 'broken' || !!s.yt_revoked || !!login.error));
+  const waiting = !!s.yt_on && !!login.code && !s.yt_library;
+  $('ytcodebox').hidden = !waiting;
+  if (waiting) { $('ytcode').textContent = login.code; $('yturl').href = /^https:\/\//.test(login.url || '') ? login.url : 'https://www.google.com/device'; }
+  $('ytconnect').hidden = !s.yt_on || !!s.yt_library || waiting;
+  $('ytwhy').hidden = !s.yt_on || !!s.yt_library;
+  $('ytoutrow').hidden = !s.yt_library;
+  for (const id of ['ytproxyfield', 'ytproxyhint', 'ytproxyrow']) $(id).hidden = !s.yt_on;
+  if (document.activeElement !== $('ytproxy')) $('ytproxy').value = s.yt_proxy || '';
+}
+async function saveYoutubeProxy() {
+  show($('ytmsg'), await post('/api/settings', JSON.stringify({ yt_proxy: $('ytproxy').value.trim() })));
+  refresh();
+}
+async function youtubeLogin() {
+  busy($('ytmsg'), 'Прошу у Google код…');
+  const r = await post('/api/cmd', 'youtube login');
+  if (r.startsWith('error')) { show($('ytmsg'), r); return; }
+  $('ytmsg').textContent = '';
+  refresh();
+}
+async function youtubeCancel() { await post('/api/cmd', 'youtube cancel'); refresh(); }
+async function youtubeOff() {
+  if (!confirm('Убрать вход в YouTube с колонки? Плейлисты и лайки YouTube пропадут из «Моей музыки», ссылки будут играть как раньше.')) return;
+  show($('ytmsg'), await post('/api/cmd', 'youtube off')); refresh();
+}
 async function saveSearchOrig() {
   show($('spkmsg'), await post('/api/settings', JSON.stringify({ search_originals: $('searchorig').checked })));
 }
@@ -6049,6 +6157,8 @@ async function refresh(force = false) {
   $('likebtn').style.display = writes ? '' : 'none';
   $('plbtn').style.display = writes ? '' : 'none';
   $('openbtn').disabled = !state.current_url;
+  { const where = /youtube\.com/.test(state.current_url || '') ? 'YouTube' : 'SoundCloud';
+    $('openbtn').title = 'Открыть трек на ' + where; $('openbtn').setAttribute('aria-label', 'Открыть на ' + where); }
   $('shufflebtn').classList.toggle('on', state.shuffle);
   $('repeatbtn').classList.toggle('on', state.repeat);
   $('likebtn').classList.toggle('on', state.current_liked);
@@ -6124,6 +6234,8 @@ async function refresh(force = false) {
     $('bypassbtn').disabled = false;
   }
   bypassWasBusy = !!s.bypass_busy;
+  renderYoutube(settings);
+  renderLater(settings);
   if (!settingsLoaded) {
     $('proxy').value = settings.proxy;
     $('keyword').checked = settings.keyword_only;

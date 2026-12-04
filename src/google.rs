@@ -65,7 +65,7 @@ pub fn connected() -> bool {
 // ---------------------------------------------------------------- encoding
 
 pub fn b64url(data: &[u8]) -> String {
-    crate::pc::base64(data).replace('+', "-").replace('/', "_").trim_end_matches('=').to_owned()
+    crate::b64::base64(data).replace('+', "-").replace('/', "_").trim_end_matches('=').to_owned()
 }
 
 /// RFC 7636: BASE64URL(SHA256(verifier)).

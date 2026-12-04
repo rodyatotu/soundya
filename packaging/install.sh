@@ -102,6 +102,18 @@ echo "backup: program in $BK/prev, data in $DATA"
 # ---- 3. Program files ----
 if [ -x "$INIT" ]; then "$INIT" stop || true; fi
 
+# «Не нужно» in the installer: the files of what was refused are not copied, and the ones
+# already there are removed. Remembered in $DIR/skip, so that an update (which comes
+# without a choice) does not bring them back. Anything unreadable here means «copy all».
+SKIP=""
+if [ -f /tmp/soundya-features ]; then
+    if grep -q '^bypass=0$' /tmp/soundya-features 2>/dev/null; then SKIP="$SKIP bypass"; fi
+    if grep -q '^airplay=0$' /tmp/soundya-features 2>/dev/null; then SKIP="$SKIP airplay"; fi
+elif [ -f "$DIR/skip" ]; then
+    SKIP=" $(tr -cd 'a-z ' < "$DIR/skip" 2>/dev/null || true)"
+fi
+skipped() { case " $SKIP " in *" $1 "*) return 0 ;; esac; return 1; }
+
 put() { # file from the package → $DIR, atomically
     cp "$SRC/$1" "$DIR/$1.new" && chmod 755 "$DIR/$1.new" && mv "$DIR/$1.new" "$DIR/$1"
 }
@@ -110,15 +122,28 @@ install_program() { # set -e does not apply here (called from «if»): every ste
     put run.sh || return 1
     put guard.sh || return 1
     if [ -f "$SRC/uninstall.sh" ]; then put uninstall.sh || return 1; fi
-    # zapret's nfqws (official release build) for «обход блокировок».
-    if [ -f "$SRC/nfqws" ]; then killall nfqws 2>/dev/null; put nfqws || return 1; fi
-    # zapret2's nfqws2 and its Lua library.
-    if [ -f "$SRC/nfqws2" ]; then killall nfqws2 2>/dev/null; put nfqws2 || return 1; fi
-    if [ -d "$SRC/lua" ]; then mkdir -p "$DIR/lua" && cp "$SRC"/lua/*.lua "$DIR/lua/" || return 1; fi
-    # Fake TLS hellos for zapret strategies (from zapret's release).
-    if [ -d "$SRC/fake" ]; then mkdir -p "$DIR/fake" && cp "$SRC"/fake/*.bin "$DIR/fake/" || return 1; fi
-    # AirPlay receiver; the old one may still be running until soundya restarts.
-    if [ -f "$SRC/shairport-sync" ]; then killall shairport-sync 2>/dev/null; put shairport-sync || return 1; fi
+    if skipped bypass; then
+        killall nfqws nfqws2 2>/dev/null
+        rm -f "$DIR/nfqws" "$DIR/nfqws2"
+        rm -rf "$DIR/lua" "$DIR/fake"
+    else
+        # zapret's nfqws (official release build) for «обход блокировок».
+        if [ -f "$SRC/nfqws" ]; then killall nfqws 2>/dev/null; put nfqws || return 1; fi
+        # zapret2's nfqws2 and its Lua library.
+        if [ -f "$SRC/nfqws2" ]; then killall nfqws2 2>/dev/null; put nfqws2 || return 1; fi
+        if [ -d "$SRC/lua" ]; then mkdir -p "$DIR/lua" && cp "$SRC"/lua/*.lua "$DIR/lua/" || return 1; fi
+        # Fake TLS hellos for zapret strategies (from zapret's release).
+        if [ -d "$SRC/fake" ]; then mkdir -p "$DIR/fake" && cp "$SRC"/fake/*.bin "$DIR/fake/" || return 1; fi
+    fi
+    if skipped airplay; then
+        killall shairport-sync 2>/dev/null
+        rm -f "$DIR/shairport-sync"
+    else
+        # AirPlay receiver; the old one may still be running until soundya restarts.
+        if [ -f "$SRC/shairport-sync" ]; then killall shairport-sync 2>/dev/null; put shairport-sync || return 1; fi
+    fi
+    # Kept for the next update; empty when everything is wanted.
+    printf '%s\n' "${SKIP# }" > "$DIR/skip" || return 1
     # User settings: only when there are none yet.
     if [ ! -f "$DIR/soundya.env" ]; then cp "$SRC/soundya.env" "$DIR/" || return 1; fi
     # «Что поставить» from deploy.sh: soundya takes it on start (see settings.rs).
@@ -172,6 +197,9 @@ rollback() { # reason
     for d in lua fake; do
         if [ -d "$BK/prev/$d" ]; then rm -rf "$DIR/$d" && cp -rp "$BK/prev/$d" "$DIR/$d"; fi
     done
+    # What this failed install was told to leave out is not the previous version's choice:
+    # the data copy below brings back its own list, if it had one.
+    rm -f "$DIR/skip"
     # The data as it was before the update (the new version may have migrated it).
     for f in "$DATA"/*; do
         if [ -f "$f" ]; then cp -p "$f" "$DIR/"; fi

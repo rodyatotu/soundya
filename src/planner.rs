@@ -127,7 +127,7 @@ fn save() {
     let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
     let data = with(|l| serde_json::to_vec_pretty(l).unwrap_or_default());
     let tmp = dir.join("planner.json.tmp");
-    if crate::settings::write_synced(&tmp, &data).is_ok() {
+    if crate::fsx::write_synced(&tmp, &data).is_ok() {
         let _ = std::fs::rename(tmp, file(&dir));
     }
 }
@@ -1995,7 +1995,7 @@ pub fn dir() -> Option<PathBuf> {
 pub fn brief_told_today() {
     let Some(dir) = DIR.lock().unwrap().clone() else { return };
     let (today, _) = local(now(), offset());
-    let _ = crate::settings::write_synced(&dir.join("brief-day"), today.to_string().as_bytes());
+    let _ = crate::fsx::write_synced(&dir.join("brief-day"), today.to_string().as_bytes());
     eprintln!("planner: plans told by the morning after the alarm; no timed brief today");
 }
 
@@ -2015,7 +2015,7 @@ fn morning_brief(file: &Path) {
     if crate::fsx::read_string(file).and_then(|t| t.trim().parse::<i64>().ok()) == Some(today) {
         return;
     }
-    let _ = crate::settings::write_synced(file, today.to_string().as_bytes());
+    let _ = crate::fsx::write_synced(file, today.to_string().as_bytes());
     let text = agenda_text(Ask::Brief, n, off);
     eprintln!("planner: brief: {text}");
     crate::alice::say(text);

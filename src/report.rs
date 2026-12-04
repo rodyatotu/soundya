@@ -474,7 +474,7 @@ pub fn build(dir: &Path, shared: &Shared, req: &Request) -> Vec<File> {
         files.push(File { name: "diagnostics.json".into(), data: clean(&text).into_bytes() });
     }
     if !req.screenshot.is_empty() {
-        if let Some(bytes) = crate::pc::unbase64(&req.screenshot).filter(|b| b.len() <= MAX_SCREENSHOT) {
+        if let Some(bytes) = crate::b64::unbase64(&req.screenshot).filter(|b| b.len() <= MAX_SCREENSHOT) {
             let ext = if req.screenshot_type.contains("jpeg") || req.screenshot_type.contains("jpg") { "jpg" } else { "png" };
             files.push(File { name: format!("screenshot.{ext}"), data: bytes });
         }
@@ -600,7 +600,7 @@ fn save_record(dir: &Path, r: &Record) -> std::io::Result<()> {
     let data = serde_json::to_vec_pretty(r).map_err(std::io::Error::other)?;
     let p = reports_dir(dir).join(format!("{}.json", r.id));
     let tmp = p.with_extension("json.tmp");
-    crate::settings::write_synced(&tmp, &data)?;
+    crate::fsx::write_synced(&tmp, &data)?;
     std::fs::rename(tmp, p)
 }
 
@@ -623,7 +623,7 @@ pub fn submit(dir: &Path, shared: &Shared, req: &Request) -> Result<Record, Stri
     let fdir = rdir.join(&rec.id);
     crate::fsx::ensure_dir(&fdir);
     for f in &files {
-        crate::settings::write_synced(&fdir.join(&f.name), &f.data).map_err(|e| format!("не сохранился {}: {e}", f.name))?;
+        crate::fsx::write_synced(&fdir.join(&f.name), &f.data).map_err(|e| format!("не сохранился {}: {e}", f.name))?;
     }
     save_record(dir, &rec).map_err(|e| format!("отчёт не сохранился: {e}"))?;
     prune(dir);
@@ -690,7 +690,7 @@ fn send_one(dir: &Path, r: &Record, proxy: &str) -> Sent {
     let mut files = Vec::new();
     for (name, _) in &r.files {
         match crate::fsx::read_bytes(&fdir.join(name)) {
-            Ok(data) => files.push(json!({ "name": name, "data": crate::pc::base64(&data) })),
+            Ok(data) => files.push(json!({ "name": name, "data": crate::b64::base64(&data) })),
             Err(e) => return Sent::Never(format!("файл {name} пропал: {e}")),
         }
     }

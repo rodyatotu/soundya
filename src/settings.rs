@@ -8,7 +8,6 @@
 //! rollback to an older version does not drop them either.
 
 use std::{
-    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -348,6 +347,21 @@ pub struct Settings {
     pub g_client_secret: String,
     #[serde(default)]
     pub g_refresh: String,
+    /// YouTube as a source next to SoundCloud (yt.rs): links play, zapret covers its addresses.
+    #[serde(default)]
+    pub yt_on: bool,
+    /// A proxy for YouTube alone ("" for none): where the provider closes YouTube, this is
+    /// how its sound gets to the speaker. SoundCloud keeps its own way (`proxy`, the bypass).
+    #[serde(default)]
+    pub yt_proxy: String,
+    /// «Войти в YouTube»: the lasting key of the sign-in (a secret); playlists and likes
+    /// are there while it is.
+    #[serde(default)]
+    pub yt_refresh: String,
+    /// «Добавить позже» in the installer: switched off for now, and the panel keeps a
+    /// card for each until it is switched on or dismissed (names from `FEATURES`).
+    #[serde(default)]
+    pub features_later: Vec<String>,
     /// Calendars to read (empty = those shown in Google Calendar itself).
     #[serde(default)]
     pub g_read: Vec<String>,
@@ -609,6 +623,9 @@ fn pomo_rounds() -> u8 {
     4
 }
 
+/// What the installer offers to switch on, off or put off (the names in the features file).
+pub const FEATURES: [&str; 10] = ["soundcloud", "airplay", "bypass", "youtube", "pc", "tv", "planner", "telegram", "display", "morning"];
+
 impl Settings {
     /// "work" | "simple", also for a settings file from before the mode existed.
     pub fn plan_mode(&self) -> &'static str {
@@ -841,6 +858,10 @@ impl Default for Settings {
             g_client_id: String::new(),
             g_client_secret: String::new(),
             g_refresh: String::new(),
+            yt_on: false,
+            yt_refresh: String::new(),
+            yt_proxy: String::new(),
+            features_later: Vec::new(),
             g_read: Vec::new(),
             g_write: String::new(),
             g_list: String::new(),
@@ -877,13 +898,6 @@ fn path(dir: &Path) -> PathBuf {
 
 fn backup_path(dir: &Path) -> PathBuf {
     dir.join("config.json.bak")
-}
-
-/// Writes a file and flushes it to flash: the speaker is often unplugged.
-pub fn write_synced(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    let mut f = std::fs::File::create(path)?;
-    f.write_all(data)?;
-    f.sync_all()
 }
 
 fn sync_file(path: &Path) -> std::io::Result<()> {
@@ -941,7 +955,7 @@ impl Settings {
             let keep = dir.join(format!("config.v{}.json", s.config_version));
             if !crate::fsx::exists(&keep) {
                 if let Some(text) = crate::fsx::read_string(&main) {
-                    let _ = write_synced(&keep, text.as_bytes());
+                    let _ = crate::fsx::write_synced(&keep, text.as_bytes());
                 }
             }
             let from = s.config_version;
@@ -970,7 +984,7 @@ impl Settings {
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
         let data = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
         let tmp = dir.join("config.json.tmp");
-        write_synced(&tmp, &data)?;
+        crate::fsx::write_synced(&tmp, &data)?;
         let main = path(dir);
         // The current file is good (it was read or written by us): keep it as the backup.
         if crate::fsx::read_string(&main).is_some_and(|t| parse(&t).is_ok()) {
@@ -1067,18 +1081,47 @@ impl Settings {
         self.tv_on && !self.tvs().is_empty()
     }
 
-    /// The installer's choice (/data/opt/soundya/features, «airplay=0» per line),
-    /// taken once: true when something was applied.
+    /// These settings with the YouTube sign-in forgotten (the switch itself stays as it is).
+    pub fn without_youtube_login(&self) -> Settings {
+        Settings { yt_refresh: String::new(), ..self.clone() }
+    }
+
+    /// «Отложено» as the page sent it: only names the installer offers, each once.
+    pub fn tidy_later(&mut self) {
+        let mut seen: Vec<String> = Vec::new();
+        for f in std::mem::take(&mut self.features_later) {
+            if FEATURES.contains(&f.as_str()) && !seen.contains(&f) {
+                seen.push(f);
+            }
+        }
+        self.features_later = seen;
+    }
+
+    /// The installer's choice (/data/opt/soundya/features, «airplay=0» per line; «=later»
+    /// is «Добавить позже»), taken once: true when something was applied.
     pub fn apply_features(&mut self, text: &str) -> bool {
         let mut any = false;
         for line in text.lines() {
             let Some((k, v)) = line.split_once('=') else { continue };
-            let on = v.trim() == "1";
-            match k.trim() {
+            let (k, v) = (k.trim(), v.trim());
+            let on = v == "1";
+            // «Добавить позже»: off for now, and remembered for the panel.
+            if FEATURES.contains(&k) {
+                self.features_later.retain(|f| f != k);
+                if v == "later" {
+                    self.features_later.push(k.to_owned());
+                }
+            }
+            match k {
                 "soundcloud" => self.soundcloud = on,
                 "airplay" => self.airplay = on,
                 "pc" => self.pc_on = on,
                 "tv" => self.tv_on = on,
+                "youtube" => self.yt_on = on,
+                "planner" => self.planner_on = on,
+                "telegram" => self.tg_on = on,
+                "display" => self.display_on = on,
+                "morning" => self.morning_on = on,
                 "bypass" => {
                     if !on {
                         self.bypass_on = false;
@@ -1116,7 +1159,33 @@ impl Settings {
     }
 
     pub fn masked_proxy(&self) -> String {
-        let p = &self.proxy;
+        Self::masked(&self.proxy)
+    }
+
+    /// The same for YouTube's own proxy.
+    pub fn masked_youtube_proxy(&self) -> String {
+        Self::masked(&self.yt_proxy)
+    }
+
+    /// These settings with the page's «••••» in YouTube's proxy put back to the real password.
+    pub fn with_real_youtube_proxy(mut self, old: &Settings) -> Settings {
+        self.yt_proxy = if self.yt_proxy.contains('•') && self.yt_proxy == old.masked_youtube_proxy() { old.yt_proxy.clone() } else { self.yt_proxy.trim().to_owned() };
+        self
+    }
+
+    /// What YouTube is to be reached by, for `yt::configure`: its own proxy when one is
+    /// set, else the way SoundCloud goes — zapret included.
+    pub fn youtube_way(&self) -> (bool, &str, &str, bool) {
+        (self.yt_on, &self.yt_refresh, &self.yt_proxy, self.youtube_through_zapret())
+    }
+
+    /// zapret is to cover YouTube's addresses as well: YouTube is on and has no proxy.
+    pub fn youtube_through_zapret(&self) -> bool {
+        self.yt_on && self.yt_proxy.trim().is_empty()
+    }
+
+    fn masked(p: &str) -> String {
+        let p = &p.to_owned();
         let Some(scheme_end) = p.find("://").map(|i| i + 3) else {
             return p.clone();
         };
@@ -1180,6 +1249,50 @@ mod tests {
         assert_eq!(s.home_hidden, vec!["weather", "remote", "scenes", "foryou", "sc", "pc"], "everything not chosen");
         let old: Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(old.home_hidden, vec!["timer"]);
+    }
+
+    #[test]
+    fn what_was_put_off_is_remembered_and_what_was_refused_is_not() {
+        let mut s = Settings::default();
+        assert!(s.apply_features("soundcloud=1\nairplay=later\nyoutube=later\nplanner=0\ntelegram=1\nmorning=0\ndisplay=0\n"));
+        assert!(!s.airplay && !s.yt_on && !s.planner_on && s.tg_on && !s.morning_on && !s.display_on);
+        assert_eq!(s.features_later, ["airplay", "youtube"]);
+        // Chosen again in the installer: the card goes away.
+        assert!(s.apply_features("airplay=1\n"));
+        assert!(s.airplay);
+        assert_eq!(s.features_later, ["youtube"]);
+        // The page's list is cleaned the same way: known names, each once.
+        s.features_later = vec!["youtube".into(), "nonsense".into(), "tv".into(), "youtube".into()];
+        s.tidy_later();
+        assert_eq!(s.features_later, ["youtube", "tv"]);
+        s.features_later = vec!["youtube".into()];
+        // A name the speaker does not know is not kept (the file is written by another program).
+        assert!(!s.apply_features("rm -rf=later\n"));
+        assert_eq!(s.features_later, ["youtube"]);
+    }
+
+    #[test]
+    fn youtube_has_a_proxy_of_its_own_and_its_password_stays_on_the_speaker() {
+        let mut s = Settings::default();
+        assert!(!s.youtube_through_zapret() && s.yt_proxy.is_empty(), "nothing of YouTube's is on by default");
+        s.yt_on = true;
+        assert!(s.youtube_through_zapret(), "no proxy: the way SoundCloud goes");
+        s.yt_on = false;
+        s.yt_proxy = "socks5://me:secret@10.0.0.2:1080".into();
+        let shown = s.masked_youtube_proxy();
+        assert_eq!(shown, "socks5://me:••••@10.0.0.2:1080");
+        // The page sends back what it was shown: the password is still the real one.
+        let mut sent = s.clone();
+        sent.yt_proxy = shown;
+        assert_eq!(sent.with_real_youtube_proxy(&s).yt_proxy, "socks5://me:secret@10.0.0.2:1080");
+        // A new one typed in is taken as it is; an emptied field switches it off.
+        let mut typed = s.clone();
+        typed.yt_proxy = "  10.0.0.9:3128 ".into();
+        assert_eq!(typed.with_real_youtube_proxy(&s).yt_proxy, "10.0.0.9:3128");
+        let mut cleared = s.clone();
+        cleared.yt_proxy = String::new();
+        assert_eq!(cleared.with_real_youtube_proxy(&s).yt_proxy, "");
+        assert_eq!(s.youtube_way(), (false, "", "socks5://me:secret@10.0.0.2:1080", false));
     }
 
     #[test]

@@ -223,7 +223,7 @@ fn dev_notes(method: &str, body: &str, dir: &std::path::Path) -> (&'static str, 
     match serde_json::from_str::<serde_json::Value>(body) {
         Ok(v) if v.is_object() => {
             let tmp = dir.join("dev-notes.json.tmp");
-            match crate::settings::write_synced(&tmp, body.as_bytes()).and_then(|()| std::fs::rename(&tmp, &file)) {
+            match crate::fsx::write_synced(&tmp, body.as_bytes()).and_then(|()| std::fs::rename(&tmp, &file)) {
                 Ok(()) => ("200 OK", "text/plain; charset=utf-8", "ok".into()),
                 Err(e) => ("500 Internal Server Error", "text/plain; charset=utf-8", format!("error: {e}")),
             }

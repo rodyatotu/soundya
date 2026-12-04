@@ -157,7 +157,7 @@ pub fn run(dir: &Path, shared: Arc<Shared>, voice: bool, existing: bool, port: u
             *STAGE.lock().unwrap() = Stage::Waiting;
             crate::led::set_install(Some(Install::Waiting));
         }
-        if let Err(e) = crate::settings::write_synced(&marker, version.as_bytes()) {
+        if let Err(e) = crate::fsx::write_synced(&marker, version.as_bytes()) {
             eprintln!("hello: {e}");
         }
     });

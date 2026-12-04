@@ -248,7 +248,7 @@ fn save() {
     let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
     let s = with(|s| s.clone());
     let tmp = dir.join("timer.json.tmp");
-    if crate::settings::write_synced(&tmp, &serde_json::to_vec(&s).unwrap_or_default()).is_ok() {
+    if crate::fsx::write_synced(&tmp, &serde_json::to_vec(&s).unwrap_or_default()).is_ok() {
         let _ = std::fs::rename(tmp, file(&dir));
     }
 }

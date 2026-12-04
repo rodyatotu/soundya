@@ -72,6 +72,13 @@ pub fn ensure_dir(path: &Path) {
     let _ = std::fs::create_dir(path);
 }
 
+/// Writes a file and flushes it to flash: the speaker is often unplugged.
+pub fn write_synced(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let mut f = std::fs::File::create(path)?;
+    std::io::Write::write_all(&mut f, data)?;
+    f.sync_all()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

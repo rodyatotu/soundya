@@ -42,20 +42,14 @@ mod adb;
 #[allow(dead_code)]
 mod fsx;
 
-/// adb.rs uses crate::pc::base64 for the public key.
+/// The speaker's own base64 (adb.rs needs it for the public key).
+#[path = "../../src/b64.rs"]
+#[allow(dead_code)]
+mod b64;
+
+/// The installer's own code knows it by its old place.
 mod pc {
-    pub fn base64(data: &[u8]) -> String {
-        const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
-        for chunk in data.chunks(3) {
-            let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
-            let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
-            for i in 0..4 {
-                out.push(if i <= chunk.len() { ABC[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
-            }
-        }
-        out
-    }
+    pub use crate::b64::base64;
 }
 
 use std::{
@@ -538,6 +532,56 @@ fn remembered_speaker(dir: &std::path::Path) -> Option<Value> {
 const RUN_INSTALL: &str = "sh /tmp/soundya/install.sh > /tmp/soundya-install.log 2>&1; touch /tmp/soundya-install.done";
 
 /// Where install.sh is, from its own log lines: (percent, what is happening).
+/// What the wizard chose, as the speaker reads it (`Settings::apply_features`): a line per
+/// feature — «1», «0» («не нужно»: its files are not copied either) or «later» («добавить
+/// позже»). Goes into a shell `printf '…'`, so nothing but these words and letters gets in.
+const FEATURES: [&str; 10] = ["soundcloud", "airplay", "bypass", "youtube", "pc", "tv", "planner", "telegram", "display", "morning"];
+
+fn features_text(f: &Value) -> String {
+    let mut text = String::new();
+    for k in FEATURES {
+        let v = match &f[k] {
+            Value::Bool(true) => "1",
+            Value::Bool(false) => "0",
+            Value::String(s) if s == "later" => "later",
+            // Not asked about: the four the installer always wrote are on, as before; the
+            // rest stay as the speaker has them.
+            _ if matches!(k, "soundcloud" | "airplay" | "pc" | "tv") => "1",
+            _ => continue,
+        };
+        text.push_str(&format!("{k}={v}\\n"));
+    }
+    // «Что показывать на главной»: widget names only (letters), in the chosen order.
+    let home: Vec<&str> = f["home"].as_array().map(|a| a.iter().filter_map(|w| w.as_str()).filter(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_lowercase())).collect()).unwrap_or_default();
+    if !home.is_empty() {
+        text.push_str(&format!("home={}\\n", home.join(",")));
+    }
+    text
+}
+
+/// The speaker's settings as the features step shows them: «on», «later» or «off» per feature.
+fn feature_state(settings: &Value) -> Value {
+    let later: Vec<&str> = settings["features_later"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    let flag = |k: &str| match k {
+        "soundcloud" => "soundcloud",
+        "airplay" => "airplay",
+        "bypass" => "bypass_on",
+        "youtube" => "yt_on",
+        "pc" => "pc_on",
+        "tv" => "tv_on",
+        "planner" => "planner_on",
+        "telegram" => "tg_on",
+        "display" => "display_on",
+        _ => "morning_on",
+    };
+    let mut out = serde_json::Map::new();
+    for k in FEATURES {
+        let Some(on) = settings[flag(k)].as_bool() else { continue };
+        out.insert(k.to_owned(), json!(if on { "on" } else if later.contains(&k) { "later" } else { "off" }));
+    }
+    Value::Object(out)
+}
+
 fn progress_of(lines: &[&str]) -> (u32, &'static str) {
     let has = |p: &str| lines.iter().any(|l| l.contains(p));
     if has("update: ok") || has("Installed soundya") {
@@ -609,16 +653,7 @@ fn install(ip: String, features: Option<Value>, job: Arc<Mutex<Job>>) {
         return fail("не удалось загрузить файл на колонку".into());
     }
     if let Some(f) = features {
-        let on = |k: &str| if f[k].as_bool().unwrap_or(true) { 1 } else { 0 };
-        // «Что показывать на главной»: widget names only (letters), in the chosen order.
-        let home: Vec<String> = f["home"].as_array().map(|a| {
-            a.iter().filter_map(|w| w.as_str()).filter(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_lowercase())).map(str::to_owned).collect()
-        }).unwrap_or_default();
-        let text = format!(
-            "soundcloud={}\\nairplay={}\\npc={}\\ntv={}\\nbypass={}\\n{}",
-            on("soundcloud"), on("airplay"), on("pc"), on("tv"), on("bypass"),
-            if home.is_empty() { String::new() } else { format!("home={}\\n", home.join(",")) }
-        );
+        let text = features_text(&f);
         let _ = adb::shell(&ip, &key, &format!("printf '{text}' > /tmp/soundya-features"), Duration::from_secs(5));
     }
     set("Устанавливаю: копия настроек, замена программы, проверка запуска…", 64);
@@ -886,7 +921,9 @@ fn demo_route(method: &str, path: &str, job: &Arc<Mutex<Job>>) -> Option<Value> 
             json!({ "ok": true })
         }
         ("POST", "/api/settings") | ("POST", "/api/remember") | ("POST", "/api/forget") => json!({ "ok": true }),
-        ("POST", "/api/pc") => json!({ "ok": true, "text": "демо: на этом компьютере ничего не установлено" }),
+        ("POST", "/api/pc") | ("POST", "/api/app") => json!({ "ok": true, "text": "демо: на этом компьютере ничего не установлено" }),
+        ("POST", "/api/bypass") => json!({ "ok": true }),
+        ("POST", "/api/state") => json!({}),
         ("POST", "/api/pc/remove") => json!({ "ok": true, "text": "демо" }),
         _ => return None,
     })
@@ -957,6 +994,11 @@ fn outcome(file: &str, panel: Option<&Value>, log: &[String], since: u64) -> (St
 #[cfg(windows)]
 pub(crate) fn pc_setup(ip: &str) -> Result<String, String> {
     winsetup::pc_setup(ip)
+}
+
+#[cfg(windows)]
+fn app_setup(ip: &str) -> Result<String, String> {
+    winsetup::app_setup(ip)
 }
 
 #[cfg(windows)]
@@ -1109,6 +1151,26 @@ fn pc_setup(_ip: &str) -> Result<String, String> {
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
+fn app_setup(_ip: &str) -> Result<String, String> {
+    Err("приложение soundya есть для Windows и macOS".into())
+}
+
+/// «Установить soundya на этот Mac»: the menu bar icon with the player's window, started at
+/// login. No agent, nothing listening: letting the speaker control this Mac is `pc_setup`.
+#[cfg(target_os = "macos")]
+fn app_setup(ip: &str) -> Result<String, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let home = agent::home();
+    if !agent::installed_app(&exe, &home) {
+        return Err("сначала перетащите soundya в «Программы» и откройте её оттуда: значок в строке меню запускается из «Программ»".into());
+    }
+    agent::write_tray(&home, &exe)?;
+    agent::remember_speaker(&home, ip)?;
+    tray_start();
+    Ok("soundya установлена на этот Mac: значок в строке меню, нажмите на него, чтобы открыть плеер".into())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn pc_remove(_ip: &str) -> Result<String, String> {
     Err("управление компьютером есть для Windows и macOS".into())
 }
@@ -1251,6 +1313,24 @@ fn handle(conn: TcpStream, port: u16, job: Arc<Mutex<Job>>) {
             Err(e) => json!({ "error": e }),
         }),
         ("POST", "/api/pc") if valid_ip => js(match pc_setup(&ip) {
+            Ok(t) => json!({ "ok": true, "text": t }),
+            Err(e) => json!({ "error": e }),
+        }),
+        // What the speaker has switched on now: the features step starts from it.
+        ("POST", "/api/state") if valid_ip => js(match speaker_http(&ip, "GET", "/api/status", "") {
+            Ok((200, body)) => feature_state(&serde_json::from_str::<Value>(&body).map(|v| v["settings"].clone()).unwrap_or_default()),
+            Ok((401, _)) => json!({ "error": "на панели колонки стоит PIN" }),
+            Ok((code, _)) => json!({ "error": format!("колонка ответила {code}") }),
+            Err(e) => json!({ "error": e }),
+        }),
+        // «Подобрать обход автоматически»: the speaker tries its ways by itself and keeps the one that works.
+        ("POST", "/api/bypass") if valid_ip => js(match speaker_http(&ip, "POST", "/api/cmd", "bypass auto") {
+            Ok((200, _)) => json!({ "ok": true }),
+            Ok((401, _)) => json!({ "error": "на панели колонки стоит PIN: включите обход на странице колонки" }),
+            Ok((_, body)) => json!({ "error": body }),
+            Err(e) => json!({ "error": e }),
+        }),
+        ("POST", "/api/app") if valid_ip => js(match app_setup(&ip) {
             Ok(t) => json!({ "ok": true, "text": t }),
             Err(e) => json!({ "error": e }),
         }),
@@ -1559,10 +1639,34 @@ mod net_update_tests {
     }
 
     #[test]
+    fn the_choice_reaches_the_speaker_in_its_three_words() {
+        let t = features_text(&json!({ "soundcloud": true, "airplay": "later", "bypass": false, "youtube": "later", "tv": false, "home": ["plans", "x;rm", "timer"] }));
+        let lines: Vec<&str> = t.split("\\n").filter(|l| !l.is_empty()).collect();
+        assert!(lines.contains(&"airplay=later") && lines.contains(&"bypass=0") && lines.contains(&"youtube=later") && lines.contains(&"tv=0"));
+        // Not asked about: on, as the installer always did.
+        assert!(lines.contains(&"pc=1") && !t.contains("planner") && !t.contains("morning"));
+        assert!(lines.contains(&"home=plans,timer"), "{t}");
+        // It is put inside a shell's quotes: nothing but names and the three words.
+        assert!(features_text(&json!({ "airplay": "later'; reboot; '" })).contains("airplay=1"));
+        assert!(t.chars().all(|c| c.is_ascii_alphanumeric() || "=,\\".contains(c)), "{t}");
+        // An older page that does not ask about the bypass leaves it as it is.
+        assert!(!features_text(&json!({ "soundcloud": true })).contains("bypass"));
+    }
+
+    #[test]
+    fn the_features_step_starts_from_what_the_speaker_has() {
+        let s = feature_state(&json!({ "soundcloud": true, "airplay": false, "yt_on": false, "tv_on": false, "bypass_on": true, "features_later": ["youtube"] }));
+        assert_eq!((s["soundcloud"].as_str(), s["airplay"].as_str(), s["youtube"].as_str(), s["tv"].as_str(), s["bypass"].as_str()),
+            (Some("on"), Some("off"), Some("later"), Some("off"), Some("on")));
+        // An older soundya does not say: the page keeps its own default for that one.
+        assert!(s.get("planner").is_none());
+    }
+
+    #[test]
     fn the_demo_never_reaches_a_speaker() {
         let job = Arc::new(Mutex::new(Job::default()));
         // Everything that would touch a speaker or this computer is answered by the demo itself.
-        for (m, p) in [("GET", "/api/launcher"), ("POST", "/api/probe"), ("POST", "/api/settings"), ("POST", "/api/remember"), ("POST", "/api/pc"), ("POST", "/api/online")] {
+        for (m, p) in [("GET", "/api/launcher"), ("POST", "/api/probe"), ("POST", "/api/settings"), ("POST", "/api/remember"), ("POST", "/api/pc"), ("POST", "/api/app"), ("POST", "/api/bypass"), ("POST", "/api/state"), ("POST", "/api/online")] {
             assert!(demo_route(m, p, &job).is_some(), "{m} {p}");
         }
         assert_eq!(demo_route("GET", "/api/launcher", &job).unwrap()["speaker"], Value::Null, "the walkthrough starts from the beginning");

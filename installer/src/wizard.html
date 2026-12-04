@@ -139,6 +139,101 @@
   a.btn { display: inline-block; text-decoration: none; }
   code { font-size: 13px; padding: 1px 6px; border-radius: 6px; background: var(--field); }
   @media (max-width: 480px) { .card { padding: 22px 18px 18px; } .seg { grid-template-columns: 1fr; } h1 { font-size: 21px; } }
+  /* ---- 0.7: the choice of features, illustrations, motion ---- */
+  .card { max-width: 680px; }
+  .steps { display: flex; align-items: center; gap: 6px; margin-bottom: 20px; }
+  .steps i { flex: 1; height: 5px; border-radius: 3px; background: var(--line); position: relative; overflow: hidden; }
+  .steps i::after { content: ""; position: absolute; inset: 0; border-radius: inherit; transform: scaleX(0); transform-origin: left;
+    background: linear-gradient(90deg, #ff7a1a, #ff3d5a 50%, #7b3bff); background-size: var(--dots-w, 100%) 100%; background-position: var(--dot-x, 0) 0;
+    transition: transform .5s cubic-bezier(.2, .8, .2, 1); }
+  .steps i.on::after { transform: scaleX(1); }
+  .steps i.now::after { animation: breathe 1.8s ease-in-out infinite; }
+  @keyframes breathe { 50% { filter: brightness(1.35); } }
+  .steplabel { font-size: 12px; color: var(--muted); margin: -12px 0 14px; letter-spacing: .02em; }
+  .step.on > * { animation: rise .45s cubic-bezier(.2, .8, .2, 1) backwards; }
+  .step.on > *:nth-child(2) { animation-delay: .04s; } .step.on > *:nth-child(3) { animation-delay: .08s; }
+  .step.on > *:nth-child(4) { animation-delay: .12s; } .step.on > *:nth-child(5) { animation-delay: .16s; }
+  .step.on > *:nth-child(n+6) { animation-delay: .2s; }
+  /* soundya's own mark (the app icon: the speaker's face). It floats, blinks now and then,
+     and the row of dots under the eyes runs like a level meter. */
+  .hero { display: flex; align-items: center; gap: 24px; margin: 4px 0 14px; }
+  .mark { position: relative; flex: none; width: 124px; height: 124px; animation: floaty 5.5s ease-in-out infinite; }
+  .mark svg { position: relative; width: 100%; height: 100%; display: block; filter: drop-shadow(0 12px 24px rgba(255, 70, 70, .35)); }
+  .markglow { position: absolute; inset: 6%; border-radius: 28%; background: linear-gradient(135deg, #ff7a1a, #ff3d78); filter: blur(26px); opacity: .55;
+    animation: glow 3.6s ease-in-out infinite; }
+  @keyframes floaty { 50% { transform: translateY(-5px); } }
+  @keyframes glow { 50% { opacity: .85; transform: scale(1.06); } }
+  .mark .eye { animation: blink 5.2s infinite; }
+  .mark .eye + .eye { animation-delay: .04s; }
+  @keyframes blink { 0%, 93%, 100% { transform: scaleY(1); } 96% { transform: scaleY(.12); } }
+  .mark .dot { opacity: .3; animation: meter 1.5s ease-in-out infinite; }
+  @keyframes meter { 0%, 100% { opacity: .3; } 35% { opacity: 1; } }
+  /* Features: a tier, then its cards. */
+  .tier { display: flex; align-items: baseline; gap: 10px; margin: 20px 0 8px; }
+  .tier b { font-size: 15px; }
+  .tier small { color: var(--muted); font-size: 13px; }
+  .feat { display: grid; grid-template-columns: 46px 1fr; gap: 4px 14px; padding: 14px; margin: 8px 0; border-radius: 20px;
+    background: var(--field); border: 1px solid var(--edge); transition: transform .18s, box-shadow .18s, opacity .25s, border-color .2s; }
+  .feat:hover { transform: translateY(-1px); box-shadow: 0 10px 28px rgba(60, 30, 90, .12); }
+  .feat .ico { grid-row: span 3; width: 46px; height: 46px; border-radius: 14px; display: grid; place-items: center; color: #fff;
+    background: linear-gradient(135deg, #ff7a1a, #ff3d5a); box-shadow: 0 6px 18px rgba(255, 80, 40, .32); transition: filter .25s, box-shadow .25s; }
+  .feat .ico svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .feat[data-state=off] .ico, .feat[data-state=later] .ico { filter: grayscale(1) opacity(.55); box-shadow: none; }
+  .feat[data-state=on] { border-color: rgba(255, 106, 31, .45); }
+  .feat h3 { margin: 0; font-size: 16px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .feat h3 em { font-style: normal; font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; color: #fff;
+    background: linear-gradient(135deg, #7b3bff, #2aa8ff); }
+  .feat p { margin: 0; font-size: 14px; }
+  .feat p.need { color: var(--muted); font-size: 13px; }
+  .feat .pick { grid-column: 2; display: inline-flex; gap: 4px; padding: 3px; margin-top: 8px; border-radius: 14px; background: var(--line); width: fit-content; max-width: 100%; }
+  .feat .pick button { padding: 6px 12px; border: 0; border-radius: 11px; background: none; font-size: 13px; box-shadow: none; white-space: nowrap; }
+  .feat .pick button.on { background: var(--card); box-shadow: 0 2px 8px rgba(0, 0, 0, .14); font-weight: 600; }
+  .feat .pick button[data-v=on].on { background: linear-gradient(135deg, #ff7a1a, #ff3d5a); color: #fff; }
+  .feat.locked .pick { display: none; }
+  .tally { position: sticky; bottom: 0; margin: 14px -6px 0; padding: 10px 14px; border-radius: 16px; font-size: 13px; color: var(--muted);
+    background: var(--card); border: 1px solid var(--edge); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
+  .tally b { color: var(--ink); }
+  details.more { margin-top: 16px; }
+  details.more > summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+  /* Our own question instead of the browser's: it has to explain, not just ask. */
+  .veil { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 20px; background: rgba(10, 6, 20, .45);
+    -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); animation: fade .2s; }
+  @keyframes fade { from { opacity: 0; } }
+  .ask { width: 100%; max-width: 440px; padding: 22px; border-radius: 24px; background: var(--page); border: 1px solid var(--edge);
+    box-shadow: var(--shadow); animation: pop .3s cubic-bezier(.2, 1.2, .3, 1); }
+  @keyframes pop { from { opacity: 0; transform: scale(.94) translateY(8px); } }
+  .ask h2 { margin: 0 0 8px; font-size: 19px; }
+  .ask .nav { margin-top: 18px; }
+  /* The app on this computer: the player's little window, drawn. */
+  .mock { position: relative; margin: 14px auto; width: 250px; padding: 14px; border-radius: 22px; color: #f4f1f8;
+    background: linear-gradient(160deg, #2a2438, #17131f); box-shadow: 0 18px 50px rgba(0, 0, 0, .35); animation: drop .7s cubic-bezier(.2, 1.1, .3, 1) .15s backwards; }
+  @keyframes drop { from { opacity: 0; transform: translateY(-14px) scale(.96); } }
+  .mock::before { content: ""; position: absolute; top: -7px; right: 34px; width: 14px; height: 14px; transform: rotate(45deg); background: #2a2438; border-radius: 3px; }
+  .mock .mlogo { font-weight: 800; font-size: 15px; letter-spacing: -.02em; }
+  .mock .mlogo span { color: #ff5a3a; }
+  .mock .mtrack { display: flex; gap: 10px; align-items: center; margin: 12px 0 10px; }
+  .mock .mart { width: 40px; height: 40px; border-radius: 10px; flex: none; background: linear-gradient(135deg, #2aa8ff, #7b3bff); }
+  .mock .mname { font-size: 12px; font-weight: 600; line-height: 1.3; }
+  .mock .mline { height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .14); overflow: hidden; }
+  .mock .mline i { display: block; height: 100%; width: 30%; border-radius: 2px; background: linear-gradient(90deg, #ff7a1a, #ff3d5a); animation: prog 9s linear infinite; }
+  @keyframes prog { from { width: 4%; } to { width: 96%; } }
+  .mock .mbtns { display: flex; gap: 6px; margin-top: 10px; }
+  .mock .mbtns i { flex: 1; height: 26px; border-radius: 9px; background: rgba(255, 255, 255, .09); }
+  .mock .mbtns i:nth-child(2) { flex: 1.6; background: linear-gradient(135deg, #ff7a1a, #ff3d5a); }
+  /* Done: the tick draws itself. */
+  .tick { width: 76px; height: 76px; margin: 2px 0 10px; }
+  .tick circle { fill: none; stroke: url(#tickg); stroke-width: 5; stroke-linecap: round; stroke-dasharray: 214; stroke-dashoffset: 214; animation: draw .7s ease-out forwards; }
+  .tick path { fill: none; stroke: #2fbf71; stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 50; stroke-dashoffset: 50; animation: draw .4s .55s ease-out forwards; }
+  @keyframes draw { to { stroke-dashoffset: 0; } }
+  ul.todo { list-style: none; padding: 0; margin: 8px 0; }
+  ul.todo li { padding: 6px 0 6px 24px; position: relative; font-size: 14px; }
+  ul.todo li::before { content: ""; position: absolute; left: 4px; top: 13px; width: 8px; height: 8px; border-radius: 50%; background: linear-gradient(135deg, #ff7a1a, #ff3d5a); }
+  ul.todo li.later::before { background: var(--line); }
+  @media (max-width: 480px) { .hero { flex-direction: column; align-items: flex-start; gap: 10px; } .mark { width: 92px; height: 92px; } .feat .pick button { padding: 6px 9px; } }
+  @media (prefers-reduced-motion: reduce) {
+    .step.on > *, .mark, .markglow, .mark .eye, .mark .dot, .mock, .mock .mline i, .tick circle, .tick path, .steps i.now::after, .ask, .veil { animation: none; }
+    .tick circle, .tick path { stroke-dashoffset: 0; } .mark .dot { opacity: .6; }
+  }
   /* Launcher */
   .lhead { display: flex; align-items: center; gap: 16px; margin-bottom: 18px; }
   .lhead h1 { margin: 0 0 4px; }
@@ -149,6 +244,7 @@
   .ldot { width: 9px; height: 9px; border-radius: 50%; background: #999; display: inline-block; flex: none; }
   .ldot.on { background: #2fbf71; box-shadow: 0 0 8px #2fbf71; } .ldot.off { background: #e5484d; }
   .lgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .ltile { transition: transform .15s, box-shadow .2s; } .ltile:hover { transform: translateY(-2px); }
   .ltile { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 16px; text-align: left; border-radius: 18px; min-height: 86px; }
   .ltile small { opacity: .7; font-size: 12px; font-weight: 400; }
   .ltile[hidden] { display: none; }
@@ -159,7 +255,8 @@
 <div class="bg"><i></i><i></i><i></i><i></i></div>
 <div class="card">
   <div class="top"><div class="logo">sound<span>ya</span></div><div class="ver" id="ver"></div></div>
-  <div class="dots" id="dots"></div>
+  <div class="steps" id="dots"></div>
+  <div class="steplabel" id="steplabel"></div>
 
   <!-- Лаунчер: soundya уже стоит на колонке, установленной с этого компьютера -->
   <div class="step" data-step="launcher">
@@ -170,7 +267,9 @@
     <div class="lgrid">
       <button class="ltile primary" onclick="launcherOpen()"><b>Открыть страницу колонки</b><small id="lurl"></small></button>
       <button class="ltile" onclick="launcherUpdate()"><b>Обновить soundya</b><small>настройки и вход сохранятся</small></button>
-      <button class="ltile" id="lpc" onclick="launcherPc()"><b>Этот компьютер</b><small>управление голосом, звонки</small></button>
+      <button class="ltile" onclick="launcherFeatures()"><b>Функции колонки</b><small>добавить отложенное, убрать лишнее</small></button>
+      <button class="ltile" id="lapp" onclick="launcherApp()"><b>soundya на этом компьютере</b><small>значок и плеер без браузера</small></button>
+      <button class="ltile" id="lpc" onclick="launcherPc()"><b>Управление компьютером</b><small>голосом с колонки, звонки</small></button>
       <button class="ltile" onclick="launcherOther()"><b>Другая колонка</b><small>найти и установить заново</small></button>
     </div>
     <div class="msg" id="lmsg"></div>
@@ -179,9 +278,24 @@
 
   <!-- 0. Привет -->
   <div class="step on" data-step="hello">
-    <div class="party">🎉 <b>Больше 100 устройств с soundya!</b> Спасибо, что пользуетесь soundya и рассказываете о ней друзьям.</div>
-    <h1>Установка soundya <span id="hellover"></span></h1>
-    <p class="muted">Пара минут — и Яндекс Станция будет играть SoundCloud по голосу, принимать AirPlay и слушаться компьютер с телевизором.</p>
+    <div class="hero">
+      <div class="mark" aria-hidden="true">
+        <i class="markglow"></i>
+        <svg viewBox="0 0 1024 1024">
+          <defs><linearGradient id="hg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff7a1a"/><stop offset="1" stop-color="#ff3d78"/></linearGradient></defs>
+          <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#hg)"/>
+          <rect x="212" y="322" width="600" height="400" rx="150" fill="#fff"/>
+          <g class="eye" fill="#ff5a48" style="transform-origin:382px 488px"><rect x="298" y="404" width="32" height="32" rx="8"/><rect x="434" y="404" width="32" height="32" rx="8"/><rect x="332" y="438" width="32" height="32" rx="8"/><rect x="400" y="438" width="32" height="32" rx="8"/><rect x="366" y="472" width="32" height="32" rx="8"/><rect x="332" y="506" width="32" height="32" rx="8"/><rect x="400" y="506" width="32" height="32" rx="8"/><rect x="298" y="540" width="32" height="32" rx="8"/><rect x="434" y="540" width="32" height="32" rx="8"/></g>
+          <g class="eye" fill="#ff5a48" style="transform-origin:642px 488px"><rect x="558" y="404" width="32" height="32" rx="8"/><rect x="694" y="404" width="32" height="32" rx="8"/><rect x="592" y="438" width="32" height="32" rx="8"/><rect x="660" y="438" width="32" height="32" rx="8"/><rect x="626" y="472" width="32" height="32" rx="8"/><rect x="592" y="506" width="32" height="32" rx="8"/><rect x="660" y="506" width="32" height="32" rx="8"/><rect x="558" y="540" width="32" height="32" rx="8"/><rect x="694" y="540" width="32" height="32" rx="8"/></g>
+          <g fill="#ff5a48"><circle class="dot" style="animation-delay:0.00s" cx="336" cy="630" r="11"/><circle class="dot" style="animation-delay:0.12s" cx="380" cy="630" r="11"/><circle class="dot" style="animation-delay:0.24s" cx="424" cy="630" r="11"/><circle class="dot" style="animation-delay:0.36s" cx="468" cy="630" r="11"/><circle class="dot" style="animation-delay:0.48s" cx="512" cy="630" r="11"/><circle class="dot" style="animation-delay:0.60s" cx="556" cy="630" r="11"/><circle class="dot" style="animation-delay:0.72s" cx="600" cy="630" r="11"/><circle class="dot" style="animation-delay:0.84s" cx="644" cy="630" r="11"/><circle class="dot" style="animation-delay:0.96s" cx="688" cy="630" r="11"/></g>
+        </svg>
+      </div>
+      <div>
+        <h1>Установка soundya <span id="hellover"></span></h1>
+        <p class="muted">Яндекс Станция будет играть SoundCloud и YouTube по голосу. Остальное — AirPlay, телевизор, компьютер, планы —
+          вы выберете сами: на колонку попадёт только то, что вам нужно.</p>
+      </div>
+    </div>
     <ul class="facts">
       <li>Колонка должна быть <b>с root и ADB по сети</b> (README → шаг 1) и в той же Wi-Fi сети, что этот компьютер.</li>
       <li>Если soundya уже стоит — это обновление: <b>настройки, вход SoundCloud и ключи сохранятся</b>.</li>
@@ -203,18 +317,13 @@
     <div class="nav"><button onclick="scan()">Искать снова</button><button id="findpc" hidden onclick="onlyPc()">Только подключить этот компьютер</button><button class="primary" id="findnext" disabled onclick="afterFind()">Дальше</button></div>
   </div>
 
-  <!-- 2. Что включить -->
+  <!-- 2. Что поставить -->
   <div class="step" data-step="features">
-    <h1>Что включить?</h1>
-    <p class="muted">Выключенное просто не мешает Алисе; всё можно поменять потом на странице колонки.</p>
-    <div class="toggles">
-      <label class="toggle"><input type="checkbox" id="f_soundcloud" checked><span><b>SoundCloud голосом</b><small>«Алиса, включи Bonobo»</small></span></label>
-      <label class="toggle"><input type="checkbox" id="f_airplay" checked><span><b>AirPlay</b><small>музыка с iPhone, iPad и Mac на колонку</small></span></label>
-      <label class="toggle"><input type="checkbox" id="f_pc"><span><b>Управление компьютером</b><small>включить, открыть программу, сообщение в Telegram</small></span></label>
-      <label class="toggle"><input type="checkbox" id="f_tv"><span><b>Телевизор / проектор</b><small>Android TV: «открой ютуб на телевизоре»</small></span></label>
-      <label class="toggle"><input type="checkbox" id="f_bypass"><span><b>Обход блокировок</b><small>если SoundCloud у провайдера не открывается</small></span></label>
-    </div>
-    <h2 class="sub2">Что показывать на главной странице колонки</h2>
+    <h1>Что поставить на колонку?</h1>
+    <p class="muted">У колонки мало памяти, поэтому ставим только нужное. <b>Включить</b> — работает сразу. <b>Позже</b> — выключено,
+      но готово: включается одним нажатием на странице колонки. <b>Не нужно</b> — на колонку не попадает вовсе.</p>
+    <div id="feats"></div>
+    <details class="more" id="homemore"><summary>Что показывать на главной странице колонки</summary>
     <div class="toggles" id="homepick">
       <label class="toggle"><input type="checkbox" data-w="weather" checked><span><b>Погода</b><small>сейчас, днём и ночью — город укажете на главной</small></span></label>
       <label class="toggle"><input type="checkbox" data-w="plans" checked><span><b>Сегодня</b><small>планы и задачи на день</small></span></label>
@@ -226,7 +335,9 @@
       <label class="toggle"><input type="checkbox" data-w="timer"><span><b>Таймер и Pomodoro</b><small>обратный отсчёт в одно нажатие</small></span></label>
       <label class="toggle"><input type="checkbox" data-w="pc" checked><span><b>Компьютер</b><small>загрузка и температура — если подключите ПК</small></span></label>
     </div>
-    <div class="nav"><button onclick="go('find')">Назад</button><button class="primary" onclick="startInstall()">Установить</button></div>
+    </details>
+    <div class="tally" id="tally"></div>
+    <div class="nav"><button id="featback" onclick="go(refit ? 'launcher' : 'find')">Назад</button><button class="primary" id="featgo" onclick="startInstall()">Установить</button></div>
   </div>
 
   <!-- 3. Установка -->
@@ -238,6 +349,19 @@
     <details class="logbox" id="logbox"><summary>Подробности установки</summary><pre class="log" id="log"></pre></details>
     <div class="msg" id="instmsg"></div>
     <div class="nav"><button id="instback" onclick="go('find')" hidden>К выбору колонки</button><button class="primary" id="instnext" hidden onclick="go('music')">Дальше</button></div>
+  </div>
+
+  <!-- 3½. Доступ к SoundCloud -->
+  <div class="step" data-step="connect">
+    <h1>Доступ к SoundCloud</h1>
+    <p class="muted">Вы выбрали обход блокировок. Колонке нужно один раз подобрать способ, который работает у вашего провайдера.</p>
+    <div class="seg" id="connpick">
+      <button data-c="auto" class="on" onclick="pickConn(this)"><b>Подобрать автоматически</b><small>Колонка сама перепробует способы и оставит рабочий. До пары минут, идёт в фоне.</small></button>
+      <button data-c="proxy" onclick="pickConn(this)"><b>У меня есть прокси</b><small>HTTP или SOCKS5 — адрес вставите ниже.</small></button>
+    </div>
+    <div id="proxybox" hidden><input type="text" id="proxy" placeholder="socks5://user:pass@host:port или host:port" autocomplete="off" spellcheck="false"></div>
+    <div class="msg" id="connmsg"></div>
+    <div class="nav"><button onclick="advance('connect')">Заполню позже</button><button class="primary" id="connbtn" onclick="saveConn()">Дальше</button></div>
   </div>
 
   <!-- 4. Музыка -->
@@ -253,26 +377,44 @@
     <div class="nav"><span></span><button class="primary" onclick="saveMusic()">Дальше</button></div>
   </div>
 
-  <!-- 5. Этот компьютер -->
+  <!-- 5. soundya на этом компьютере -->
+  <div class="step" data-step="app">
+    <h1 id="apptitle">Поставить soundya на этот компьютер?</h1>
+    <p class="muted" id="appintro">Значок рядом с часами: нажали — открылся плеер. Поиск, очередь, громкость и «где играет» без браузера и без адреса колонки.</p>
+    <div class="mock" aria-hidden="true">
+      <div class="mlogo">sound<span>ya</span></div>
+      <div class="mtrack"><div class="mart"></div><div class="mname">Bonobo — Kerala<br><span style="opacity:.6;font-weight:400">играет на колонке</span></div></div>
+      <div class="mline"><i></i></div>
+      <div class="mbtns"><i></i><i></i><i></i></div>
+    </div>
+    <div class="box" id="appnote">Это отдельная программа на компьютере, на колонку она ничего не добавляет. Запускается вместе с системой,
+      в сети ничего не слушает, права администратора не нужны. Убрать можно в любой момент.</div>
+    <div class="msg" id="appmsg"></div>
+    <div class="nav"><button onclick="advance('app')">Не сейчас</button><button class="primary" id="appbtn" onclick="setupApp()">Установить</button></div>
+  </div>
+
+  <!-- 6. Управление этим компьютером -->
   <div class="step" data-step="pc">
-    <h1>Этот компьютер</h1>
+    <h1>Управление этим компьютером</h1>
     <p class="muted" id="pcintro">Колонка сможет включать и выключать этот компьютер, открывать программы и сайты, писать в Telegram и
       приглушать музыку, пока вы на звонке.</p>
     <div class="box" id="pcnote">Windows попросит разрешение администратора — это для правила брандмауэра (только домашняя сеть) и
       включения по сети. Адрес, ключ и MAC установщик сам впишет в колонку.</div>
     <div class="msg" id="pcmsg"></div>
-    <div class="nav"><button onclick="go('done')">Пропустить</button><button id="pcremove" hidden onclick="removePc()">Удалить с этого Mac</button><button class="primary" id="pcbtn" onclick="setupPc()">Подключить этот компьютер</button></div>
+    <div class="nav"><button onclick="advance('pc')">Пропустить</button><button id="pcremove" hidden onclick="removePc()">Удалить с этого Mac</button><button class="primary" id="pcbtn" onclick="setupPc()">Подключить этот компьютер</button></div>
   </div>
 
-  <!-- 6. Готово -->
+  <!-- 7. Готово -->
   <div class="step" data-step="done">
-    <div class="big">🎉</div>
+    <svg class="tick" viewBox="0 0 76 76" aria-hidden="true"><defs><linearGradient id="tickg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff7a1a"/><stop offset="1" stop-color="#ff2f6d"/></linearGradient></defs>
+      <circle cx="38" cy="38" r="34" transform="rotate(-90 38 38)"/><path d="M24 39l10 10 19-21"/></svg>
     <h1>Готово!</h1>
     <p>soundya <b id="donever"></b> работает на <b id="donemodel"></b>.</p>
     <div class="box">
       Страница колонки: <b id="doneurl"></b><br>
       <span class="muted">Сохраните её в закладки. Забыли адрес — «Алиса, повтори адрес».</span>
     </div>
+    <div class="box" id="todobox" hidden><b>Осталось настроить</b><ul class="todo" id="todo"></ul></div>
     <div class="box warn">Закрепите за колонкой IP в роутере (DHCP reservation), чтобы адрес не менялся: Keenetic — «Список устройств» →
       «Постоянный IP»; TP-Link — Address Reservation; ASUS — «Список назначенных вручную IP».</div>
     <p class="muted">Попробуйте: «Алиса, включи Bonobo», «что сейчас играет», «перемешай».</p>
@@ -284,17 +426,145 @@
 const $ = id => document.getElementById(id);
 // «0.5.0» (semver) is shown as «0.5.00», as on the speaker's pages; «0.4.41» stays.
 const shownVersion = v => /^\d+\.\d+\.\d$/.test(v || '') ? v + '0' : (v || '');
-const STEPS = ['hello', 'find', 'features', 'install', 'music', 'pc', 'done'];
 let info = {}, devices = [], chosen = null, music = 'soundcloud';
+// «Функции колонки» from the launcher: the choice is made again on a speaker that has soundya.
+let refit = false;
 
+// ---- what can be put on the speaker ----
+// tier: core (asked twice before it is left out), rec (may be put off), opt (off unless asked for).
+// files: what «не нужно» keeps off the speaker's flash.
+const ICON = {
+  note: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
+  shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
+  cast: '<path d="M3 17a4 4 0 0 1 4 4M3 13a8 8 0 0 1 8 8M3 9V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"/><circle cx="3.5" cy="20.5" r=".8"/>',
+  play: '<rect x="3" y="5" width="18" height="14" rx="4"/><path d="M10 9.5v5l4.5-2.5z"/>',
+  pc: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+  tv: '<rect x="2" y="6" width="20" height="13" rx="2"/><path d="M8 3l4 3 4-3"/>',
+  list: '<path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/>',
+  send: '<path d="M21 4L3 11l6 2 2 6 3-4 4 3z"/><path d="M9 13l8-6"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/>',
+  clock: '<rect x="3" y="7" width="18" height="10" rx="3"/><path d="M8 10v4M11 10v4M14.5 11v0M14.5 13v0M17 10v4"/>',
+};
+const FEATURES = [
+  { k: 'soundcloud', tier: 'core', icon: 'note', def: 'on', title: 'Музыка голосом',
+    what: '«Алиса, включи Bonobo» — SoundCloud играет на колонке, без подписки. Поиск, плейлисты, лайки, очередь.',
+    need: 'Нужно всем: ради этого soundya и ставят.' },
+  { k: 'bypass', tier: 'rec', icon: 'shield', def: 'on', title: 'Обход блокировок', files: 0.6,
+    what: 'Открывает SoundCloud там, где провайдер его закрыл, — без VPN и прокси.',
+    need: 'Нужно, если soundcloud.com у вас не открывается без VPN. Открывается — не нужно. Свой прокси можно указать и без этого.' },
+  { k: 'airplay', tier: 'rec', icon: 'cast', def: 'on', title: 'AirPlay', files: 0.4,
+    what: 'Колонка появляется в списке AirPlay: музыка и звук с iPhone, iPad и Mac.',
+    need: 'Нужно, если у вас есть техника Apple. Только Android и Windows — не нужно.' },
+  { k: 'youtube', tier: 'rec', icon: 'play', def: 'later', title: 'YouTube', badge: 'эксперимент',
+    what: 'Ссылки и плейлисты YouTube и YouTube Music в той же очереди, что и SoundCloud. Только звук, без видео.',
+    need: 'Пока эксперимент: там, где YouTube закрыт провайдером, трек может начаться с задержкой или оборваться — надёжнее со своим прокси. Можно включить позже.' },
+  { k: 'pc', tier: 'opt', icon: 'pc', def: 'off', title: 'Управление компьютером',
+    what: '«Алиса, выключи компьютер», открыть программу, написать в Telegram; музыка сама тише, пока вы на звонке.',
+    need: 'Нужно, если рядом с колонкой стоит компьютер, которым хочется управлять голосом.' },
+  { k: 'tv', tier: 'opt', icon: 'tv', def: 'off', title: 'Телевизор и проектор',
+    what: 'Android TV голосом и пультом на странице колонки: «открой ютуб на телевизоре», громкость, поиск фильмов.',
+    need: 'Нужно только для телевизора или проектора на Android TV / Google TV.' },
+  { k: 'planner', tier: 'opt', icon: 'list', def: 'off', title: 'Планы и напоминания',
+    what: 'Задачи и напоминания голосом, Google Календарь и Задачи, сводка дел на день.',
+    need: 'Нужно, если хотите вести дела через колонку. Будильник и таймер работают и без этого.' },
+  { k: 'telegram', tier: 'opt', icon: 'send', def: 'off', title: 'Telegram',
+    what: 'Колонка читает вслух сообщения от выбранных людей и отвечает им голосом.',
+    need: 'Нужно, если хотите слышать важные сообщения, не беря телефон. Понадобится свой бот.' },
+  { k: 'morning', tier: 'opt', icon: 'sun', def: 'on', title: 'Утренняя сводка',
+    what: 'После будильника: погода, планы на день и новости, затем ваша музыка.',
+    need: 'Нужно, если встаёте по будильнику колонки.' },
+  { k: 'display', tier: 'opt', icon: 'clock', def: 'off', title: 'Экран колонки',
+    what: 'На Станциях с часами: погода, таймер и название трека вместо одних часов.',
+    need: 'Только для Станций с экраном (Мини 3 с часами, Станция 2). У Лайт и Мини без часов экрана нет.' },
+];
+const TIERS = { core: ['Основное', 'без этого soundya не имеет смысла'], rec: ['Рекомендуем', 'нужно большинству — можно отложить'], opt: ['По желанию', 'выключено, пока не попросите'] };
+const choice = Object.fromEntries(FEATURES.map(f => [f.k, f.def]));
+
+function renderFeatures() {
+  const box = $('feats'); box.innerHTML = '';
+  for (const tier of ['core', 'rec', 'opt']) {
+    const h = document.createElement('div'); h.className = 'tier';
+    h.innerHTML = `<b>${TIERS[tier][0]}</b><small>${TIERS[tier][1]}</small>`;
+    box.appendChild(h);
+    for (const f of FEATURES.filter(x => x.tier === tier)) {
+      const el = document.createElement('div'); el.className = 'feat'; el.dataset.k = f.k; el.dataset.state = choice[f.k];
+      const opts = [['on', 'Включить'], ...(tier === 'core' ? [] : [['later', 'Позже']]), ['off', 'Не нужно']];
+      el.innerHTML = `<div class="ico"><svg viewBox="0 0 24 24">${ICON[f.icon]}</svg></div>
+        <h3>${f.title}${f.badge ? `<em>${f.badge}</em>` : ''}</h3><p>${f.what}</p><p class="need">${f.need}</p>
+        <div class="pick" role="radiogroup" aria-label="${f.title}">${opts.map(([v, t]) => `<button type="button" role="radio" data-v="${v}">${t}</button>`).join('')}</div>`;
+      el.querySelectorAll('.pick button').forEach(b => b.onclick = () => pickFeature(f, b.dataset.v));
+      box.appendChild(el);
+    }
+  }
+  paintFeatures();
+}
+function paintFeatures() {
+  document.querySelectorAll('.feat').forEach(el => {
+    el.dataset.state = choice[el.dataset.k];
+    el.querySelectorAll('.pick button').forEach(b => { const on = b.dataset.v === choice[el.dataset.k]; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); });
+  });
+  const n = v => FEATURES.filter(f => choice[f.k] === v).length;
+  const saved = FEATURES.filter(f => f.files && choice[f.k] === 'off').reduce((a, f) => a + f.files, 0);
+  $('tally').innerHTML = `Включить: <b>${n('on')}</b> · позже: <b>${n('later')}</b> · не нужно: <b>${n('off')}</b>` +
+    (saved ? ` · на колонку не попадёт <b>${saved.toFixed(1).replace('.', ',')} МБ</b> файлов` : '');
+  $('featgo').textContent = refit ? 'Применить' : 'Установить'; $('homemore').hidden = refit;
+}
+async function pickFeature(f, v) {
+  // The main thing is not left out by a stray tap: say what goes with it, and offer to keep it.
+  if (f.tier === 'core' && v === 'off' && choice[f.k] !== 'off') {
+    const keep = await ask('Точно пропустить?',
+      'Это основная функция soundya: музыка по голосу, поиск, плейлисты и очередь на странице колонки. Без неё останутся только AirPlay и то, что вы выберете ниже. Лучше её установить — места она почти не занимает.',
+      'Оставить', 'Всё равно пропустить');
+    if (keep) return;
+  }
+  choice[f.k] = v; paintFeatures();
+}
+// A question in soundya's own words and colours; the first button is the one we advise.
+function ask(title, text, good, other) {
+  return new Promise(done => {
+    const veil = document.createElement('div'); veil.className = 'veil';
+    veil.innerHTML = `<div class="ask" role="dialog" aria-modal="true"><h2></h2><p class="muted"></p><div class="nav"><button data-a="other"></button><button class="primary" data-a="good"></button></div></div>`;
+    veil.querySelector('h2').textContent = title; veil.querySelector('p').textContent = text;
+    veil.querySelector('[data-a=good]').textContent = good; veil.querySelector('[data-a=other]').textContent = other;
+    const close = v => { veil.remove(); done(v); };
+    veil.querySelector('[data-a=good]').onclick = () => close(true);
+    veil.querySelector('[data-a=other]').onclick = () => close(false);
+    document.body.appendChild(veil); veil.querySelector('[data-a=good]').focus();
+  });
+}
+
+// ---- the way through: only the steps this install has ----
+const LABELS = { hello: 'Начало', find: 'Колонка', features: 'Функции', install: 'Установка', connect: 'Доступ к SoundCloud', music: 'Музыка',
+  app: 'Этот компьютер', pc: 'Управление компьютером', done: 'Готово' };
+const desktop = () => info.os === 'windows' || info.os === 'macos';
+function flow() {
+  const fresh = !(chosen && chosen.configured) || refit;
+  const after = [];
+  if (fresh && !refit && choice.bypass === 'on') after.push('connect');
+  if (fresh && !refit && choice.soundcloud === 'on') after.push('music');
+  if (desktop() && !refit) after.push('app');
+  if (desktop() && !refit && (choice.pc === 'on' || (chosen && chosen.configured))) after.push('pc');
+  return ['hello', 'find', ...(fresh ? ['features'] : []), 'install', ...after, 'done'];
+}
+// To the step after `from`.
+function advance(from) {
+  const f = flow(); const next = f[f.indexOf(from) + 1] || 'done';
+  if (next === 'pc') pcText();
+  if (next === 'app') appText();
+  if (next === 'done') finish();
+  go(next);
+}
 function go(name) {
   document.querySelectorAll('.step').forEach(s => s.classList.toggle('on', s.dataset.step === name));
-  const i = STEPS.indexOf(name);
-  // Each dot shows its own slice of one gradient over the whole row.
-  const n = STEPS.length;
-  $('dots').hidden = name === 'launcher';
-  $('dots').innerHTML = STEPS.map((_, k) => `<i class="${k <= i ? 'on' : ''}" style="--dots-w:${n * 100}%;--dot-x:${n > 1 ? k / (n - 1) * 100 : 0}%"></i>`).join('');
+  const steps = flow(); const i = steps.indexOf(name); const n = steps.length;
+  const bare = name === 'launcher';
+  $('dots').hidden = bare; $('steplabel').hidden = bare || i < 0;
+  // Each dash shows its own slice of one gradient over the whole row.
+  $('dots').innerHTML = steps.map((_, k) => `<i class="${k <= i ? 'on' : ''}${k === i ? ' now' : ''}" style="--dots-w:${n * 100}%;--dot-x:${n > 1 ? k / (n - 1) * 100 : 0}%"></i>`).join('');
+  $('steplabel').textContent = i < 0 ? '' : `Шаг ${i + 1} из ${n} · ${LABELS[name] || ''}`;
+  window.scrollTo({ top: 0 });
   if (name === 'find' && !devices.length) scan();
+  if (name === 'features') renderFeatures();
 }
 function msg(id, text, ok) { const el = $(id); el.textContent = text || ''; el.className = 'msg ' + (ok === true ? 'ok' : ok === false ? 'err' : ''); }
 async function api(path, body) {
@@ -358,8 +628,9 @@ async function startInstall(update) {
   go('install'); resetBar();
   $('insttitle').textContent = chosen.configured ? 'Обновляю soundya…' : 'Устанавливаю soundya…';
   $('instback').hidden = true; $('instnext').hidden = true; msg('instmsg', ''); $('log').textContent = '';
-  const features = update ? null : Object.fromEntries(['soundcloud', 'airplay', 'pc', 'tv', 'bypass'].map(k => [k, $('f_' + k).checked]));
-  if (features) features.home = [...document.querySelectorAll('#homepick input')].filter(x => x.checked).map(x => x.dataset.w);
+  const features = update ? null : Object.fromEntries(FEATURES.map(f => [f.k, choice[f.k] === 'on' ? true : choice[f.k] === 'later' ? 'later' : false]));
+  // «Функции колонки» on a speaker in use: its home page stays as the user arranged it.
+  if (features && !refit) features.home = [...document.querySelectorAll('#homepick input')].filter(x => x.checked).map(x => x.dataset.w);
   const r = await api('/api/install', { ip: chosen.ip, features });
   if (r.error) { msg('instmsg', r.error, false); $('instback').hidden = false; return; }
   poll = setInterval(followInstall, 900);
@@ -381,7 +652,7 @@ async function followInstall() {
     $('insttitle').textContent = 'Установлено ✓'; $('donever').textContent = shownVersion(j.version);
     msg('instmsg', `soundya ${j.version} запущена.`, true); $('instnext').hidden = false;
     // An update keeps the user's choices: straight to the end.
-    $('instnext').onclick = () => { finish(); go(chosen.configured ? 'done' : 'music'); };
+    $('instnext').onclick = () => advance('install');
     // Next time the app opens as a launcher for this speaker.
     api('/api/remember', { ip: chosen.ip, model: chosen.model || '', version: j.version || '' }).catch(() => {});
   } else if (j.result === 'rolledback') {
@@ -398,11 +669,39 @@ function pickMusic(b) { music = b.dataset.m; document.querySelectorAll('#music b
 async function saveMusic() {
   const r = await api('/api/settings', { ip: chosen.ip, patch: { music_default: music } });
   if (r.error) { msg('musicmsg', r.error, false); return; }
-  const wantPc = !chosen.configured && $('f_pc').checked;
-  const pcOs = info.os === 'windows' || info.os === 'macos';
-  pcText();
-  go(pcOs && (wantPc || chosen.configured) ? 'pc' : 'done');
-  finish();
+  advance('music');
+}
+// ---- доступ к SoundCloud ----
+let conn = 'auto';
+function pickConn(b) { conn = b.dataset.c; document.querySelectorAll('#connpick button').forEach(x => x.classList.toggle('on', x === b)); $('proxybox').hidden = conn !== 'proxy'; }
+async function saveConn() {
+  $('connbtn').disabled = true;
+  let r;
+  if (conn === 'proxy') {
+    const p = $('proxy').value.trim();
+    if (!p) { $('connbtn').disabled = false; msg('connmsg', 'Вставьте адрес прокси — или нажмите «Заполню позже».', false); return; }
+    r = await api('/api/settings', { ip: chosen.ip, patch: { proxy: p, proxy_on: true } });
+  } else {
+    msg('connmsg', 'Запускаю подбор…');
+    r = await api('/api/bypass', { ip: chosen.ip });
+  }
+  $('connbtn').disabled = false;
+  if (r.error) { msg('connmsg', r.error + ' — это можно сделать позже на странице колонки: Настройки → Соединение.', false); return; }
+  msg('connmsg', conn === 'proxy' ? 'Прокси сохранён.' : 'Колонка подбирает способ в фоне. Результат — на её странице: Настройки → Соединение.', true);
+  setTimeout(() => advance('connect'), 1400);
+}
+// ---- soundya на этом компьютере ----
+function appText() {
+  const mac = info.os === 'macos';
+  $('apptitle').textContent = mac ? 'Поставить soundya на этот Mac?' : 'Поставить soundya на этот компьютер?';
+  $('appintro').textContent = (mac ? 'Значок в строке меню' : 'Значок возле часов') + ': нажали — открылся плеер. Поиск, очередь, громкость и «где играет» без браузера и без адреса колонки.';
+}
+async function setupApp() {
+  $('appbtn').disabled = true; msg('appmsg', 'Устанавливаю…');
+  const r = await api('/api/app', { ip: chosen.ip });
+  $('appbtn').disabled = false;
+  if (r.error) { msg('appmsg', r.error, false); return; }
+  msg('appmsg', r.text, true); setTimeout(() => advance('app'), 1500);
 }
 function pcText() {
   if (info.os === 'macos') {
@@ -421,7 +720,7 @@ async function setupPc() {
   const r = await api('/api/pc', { ip: chosen.ip });
   $('pcbtn').disabled = false;
   if (r.error) { msg('pcmsg', r.error, false); return; }
-  msg('pcmsg', r.text, true); setTimeout(() => go('done'), 1500);
+  msg('pcmsg', r.text, true); setTimeout(() => advance('pc'), 1500);
 }
 async function removePc() {
   if (!confirm('Удалить программу для управления этим Mac? Колонка перестанет им управлять.')) return;
@@ -432,6 +731,14 @@ function finish() {
   // The demo ends on the real speaker's page, in its own demo (the panel's welcome without saving anything).
   const url = info.demo && demoReal ? `http://${demoReal.ip}:8765/?demo=1` : `http://${chosen.ip}:8765/`;
   $('doneurl').textContent = url; $('openpanel').href = url; $('donemodel').textContent = chosen.model;
+  // What the choice leaves to do on the speaker's page, and what was put off.
+  const where = { tv: 'Телевизор: «Настройки → Устройства» — добавьте его адрес', telegram: 'Telegram: «Настройки → Telegram» — токен своего бота',
+    planner: 'Планы: вкладка «Планы» — Google Календарь и Задачи, если нужны', youtube: 'YouTube: «Настройки → Аккаунт» — «Войти в YouTube» кодом, ради своих плейлистов и лайков',
+    soundcloud: 'SoundCloud: «Настройки → Аккаунт» — вход в один клик ради лайков и плейлистов' };
+  const fresh = !chosen.configured || refit;
+  const todo = fresh ? FEATURES.filter(f => choice[f.k] === 'on' && where[f.k]).map(f => `<li>${where[f.k]}</li>`) : [];
+  const later = fresh ? FEATURES.filter(f => choice[f.k] === 'later').map(f => `<li class="later">Отложено: ${f.title} — включается на странице колонки: Настройки → Колонка</li>`) : [];
+  $('todobox').hidden = !(todo.length + later.length); $('todo').innerHTML = todo.concat(later).join('');
 }
 const IN_APP = new URLSearchParams(location.search).has('app');
 if (IN_APP) document.documentElement.classList.add('inapp');
@@ -459,7 +766,7 @@ async function launcher() {
   $('lurl').textContent = `http://${saved.ip}:8765`;
   $('ldot').className = 'ldot';
   $('lstate').textContent = 'проверяю связь с колонкой…';
-  $('lpc').hidden = !(info.os === 'macos' || info.os === 'windows');
+  $('lpc').hidden = !desktop(); $('lapp').hidden = !desktop();
   go('launcher');
   checkOnline();
   return true;
@@ -500,6 +807,20 @@ async function startNetUpdate(pin) {
   poll = setInterval(followInstall, 900);
 }
 function launcherPc() { finish(); saveMusicSkip(); }
+function launcherApp() { finish(); appText(); go('app'); }
+// The choice again, starting from what the speaker has now; «Применить» reinstalls with it
+// (settings and logins stay) — that is what brings the files of what is added.
+async function launcherFeatures() {
+  msg('lmsg', 'Смотрю, что включено на колонке…');
+  const r = await api('/api/probe', { ip: saved.ip });
+  if (r.error) { msg('lmsg', r.error, false); return; }
+  if (r.adb === false) { msg('lmsg', 'ADB на колонке выключен: набор функций меняется на её странице (Настройки → Колонка → «Отложено») или после включения ADB.', false); return; }
+  const st = await api('/api/state', { ip: saved.ip }).catch(() => ({}));
+  if (st.error) { msg('lmsg', st.error, false); return; }
+  for (const f of FEATURES) if (st[f.k]) choice[f.k] = st[f.k];
+  chosen = r; refit = true; msg('lmsg', '');
+  go('features');
+}
 // To «Этот компьютер» without the music step (the speaker keeps its choice).
 function saveMusicSkip() { pcText(); go('pc'); }
 let demoReal = null;
@@ -523,7 +844,7 @@ function showDemoBadge() {
 async function launcherOther() {
   if (!confirm('Забыть эту колонку и найти другую? С колонки ничего не удаляется.')) return;
   await api('/api/forget', {}).catch(() => {});
-  saved = null; chosen = null; go('find');
+  saved = null; chosen = null; refit = false; go('find');
 }
 
 (async () => {

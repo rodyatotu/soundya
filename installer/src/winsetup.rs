@@ -298,6 +298,20 @@ pub fn pc_setup(ip: &str) -> Result<String, String> {
     }
 }
 
+/// «Установить soundya на этот компьютер»: the icon near the clock and the player's window,
+/// started at logon. Nothing listens on the network and no administrator question is asked —
+/// letting the speaker control this PC is the separate `pc_setup`.
+pub fn app_setup(ip: &str) -> Result<String, String> {
+    let target = install_exe()?;
+    write_config(ip)?;
+    let exe = target.to_string_lossy().into_owned();
+    set_run("soundya", Some(&format!("\"{exe}\" tray")));
+    if !crate::winapp::tray_running() {
+        let _ = winsys::spawn(&exe, &["tray".into()]);
+    }
+    Ok("soundya установлена на этот компьютер: значок возле часов, нажмите на него, чтобы открыть плеер".into())
+}
+
 /// Does soundya answer at this address (its panel)? 401: yes, with a PIN.
 fn answers(host: &str) -> bool {
     host.parse::<std::net::Ipv4Addr>().is_ok() && matches!(crate::speaker_http(host, "GET", "/api/status", ""), Ok((200 | 401, _)))

@@ -504,7 +504,7 @@ fn save() {
     let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
     let data = with(|s| serde_json::to_vec(s).unwrap_or_default());
     let tmp = dir.join("alarm.json.tmp");
-    if crate::settings::write_synced(&tmp, &data).is_ok() {
+    if crate::fsx::write_synced(&tmp, &data).is_ok() {
         let _ = std::fs::rename(tmp, dir.join("alarm.json"));
     }
 }

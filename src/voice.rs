@@ -61,7 +61,7 @@ pub fn target(current: u32, percent: u8, max_cap: Option<u32>) -> Option<u32> {
 fn save_restore(v: Option<(u32, u32)>) {
     match v {
         Some((before, set)) => {
-            let _ = crate::settings::write_synced(&restore_file(), format!("{before} {set}").as_bytes());
+            let _ = crate::fsx::write_synced(&restore_file(), format!("{before} {set}").as_bytes());
         }
         None => {
             let _ = std::fs::remove_file(restore_file());

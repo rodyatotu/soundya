@@ -416,7 +416,7 @@ impl Key {
             raw.extend_from_slice(&l.to_le_bytes());
         }
         raw.extend_from_slice(&E.to_le_bytes());
-        let mut out = crate::pc::base64(&raw).into_bytes();
+        let mut out = crate::b64::base64(&raw).into_bytes();
         out.extend_from_slice(format!(" {name}\0").as_bytes());
         out
     }

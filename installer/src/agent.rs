@@ -845,6 +845,18 @@ pub fn remember_speaker(home: &Path, ip: &str) -> Result<(), String> {
     write_private(&path, &serde_json::to_string_pretty(&v).unwrap_or_default())
 }
 
+/// The menu bar icon alone: its launchd job and the folder its config lives in. The
+/// agent that lets the speaker control this Mac is a separate choice (`write_files`).
+pub fn write_tray(home: &Path, exe: &Path) -> Result<(), String> {
+    let d = dir(home);
+    std::fs::create_dir_all(&d).map_err(|e| format!("не создалась папка {}: {e}", d.display()))?;
+    let agents = home.join("Library/LaunchAgents");
+    std::fs::create_dir_all(&agents).map_err(|e| format!("не создалась папка {}: {e}", agents.display()))?;
+    let _ = std::fs::create_dir_all(home.join("Library/Logs"));
+    let log = home.join("Library/Logs/soundya-tray.log");
+    std::fs::write(agents.join(format!("{TRAY_LABEL}.plist")), tray_plist(exe, &log)).map_err(|e| format!("не записался {TRAY_LABEL}.plist: {e}"))
+}
+
 /// Where soundya.app must be for the agent to keep working (not a download or a
 /// temporary copy that macOS made: the job would point at nothing after it).
 pub fn installed_app(exe: &Path, home: &Path) -> bool {

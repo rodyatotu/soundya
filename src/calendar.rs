@@ -464,7 +464,7 @@ fn refresh(shared: &crate::Shared) {
             let raws = parse(&body, offset());
             eprintln!("calendar: {} events", raws.len());
             if let Some(dir) = DIR.lock().unwrap().clone() {
-                let _ = crate::settings::write_synced(&cache(&dir), body.as_bytes());
+                let _ = crate::fsx::write_synced(&cache(&dir), body.as_bytes());
             }
             with(|s| {
                 s.raws = raws;
@@ -535,7 +535,7 @@ fn refresh_google(shared: &crate::Shared) {
             let cache = json!({ "events": events, "tasks": tasks.iter().map(|t| json!({
                 "id": t.id, "list": t.list, "title": t.title, "notes": t.notes, "due_day": t.due_day,
             })).collect::<Vec<_>>() });
-            let _ = crate::settings::write_synced(&google_cache(&dir), cache.to_string().as_bytes());
+            let _ = crate::fsx::write_synced(&google_cache(&dir), cache.to_string().as_bytes());
         }
         with(|s| {
             s.g_cals = cals;

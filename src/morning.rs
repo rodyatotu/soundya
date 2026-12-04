@@ -268,7 +268,7 @@ pub fn remember_told(dir: &std::path::Path, posts: &[Post]) {
     let mut ids: Vec<&str> = old.lines().collect();
     ids.extend(posts.iter().map(|p| p.id.as_str()).filter(|id| !id.contains('\n')));
     let from = ids.len().saturating_sub(500);
-    let _ = crate::settings::write_synced(&dir.join("news-told"), ids[from..].join("\n").as_bytes());
+    let _ = crate::fsx::write_synced(&dir.join("news-told"), ids[from..].join("\n").as_bytes());
 }
 
 /// Letters, digits and plain punctuation only: emoji and symbols are read out as nonsense.

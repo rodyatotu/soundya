@@ -23,6 +23,36 @@ const QUEUE_NUM: u16 = 200;
 const CHAIN: &str = "SOUNDYA_ZAPRET";
 const DOMAINS: &str = "soundcloud.com,sndcdn.com,soundcloud.cloud";
 
+/// What gets YouTube through, as a profile of its own next to SoundCloud's: a fake
+/// ClientHello (md5sig) and the real one cut after its first byte and in the middle of the
+/// domain — the preset «fake + multisplit (md5sig)». Picked on a Station Lite on Dom.ru
+/// (2026-12-03) out of eight: the only one with which the whole way was walked, from
+/// youtube.com to a piece of sound from `rrN---sn-….googlevideo.com`. Not every time: one
+/// run in three; in the others a connection was not made at all. The strategy chosen for SoundCloud is
+/// not reused — «general» there opens SoundCloud and not youtube.com. A first try with
+/// `multidisorder` and no fake opened the servers of sound too, and twice the whole home
+/// line then went down for minutes; that one is gone.
+const YOUTUBE: &str = "--dpi-desync=fake,multisplit --dpi-desync-split-pos=1,midsld --dpi-desync-fooling=md5sig --dpi-desync-repeats=6";
+/// For nfqws2: the «Youtube» profile of Flowseal's «general (ALT)» (2026-12). The one with
+/// which a track of YouTube's was heard on that Station (2026-12-04): it began a minute
+/// after it was asked for and played half a minute before the servers of sound stopped
+/// answering. An experiment, and the panel says so.
+const YOUTUBE_LUA: &str = "--payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls:tls_mod=rnd,dupsid,sni=www.google.com:tcp_ts=-600000:ip_id=zero:repeats=6 --lua-desync=fakedsplit:pos=1,sld+1,midsld+1:tcp_ts=-600000:seqovl=620:nofake4:ip_id=zero:repeats=5";
+
+/// nfqws's command line after the queue number: SoundCloud's addresses with the chosen
+/// strategy, and — only when YouTube is a source (`yt.rs`) — YouTube's with its own. Until
+/// then nothing about the traffic to YouTube changes. `fake`: see `fake_hello`.
+fn profiles(args: &[String], lua: bool, youtube: bool, fake: &str) -> Vec<String> {
+    let mut line = vec![format!("--hostlist-domains={DOMAINS}")];
+    line.extend(args.iter().cloned());
+    if youtube {
+        line.push("--new".into());
+        line.push(format!("--hostlist-domains={}", crate::yt::DOMAINS));
+        line.extend(if lua { YOUTUBE_LUA } else { YOUTUBE }.split_whitespace().map(|a| a.replace("{FAKE}", fake)));
+    }
+    line
+}
+
 /// Strategies, named after zapret for Windows («zapret-discord-youtube»), whose
 /// .bat files most people already know (the TLS, port 443, part of each), plus
 /// the one from alice-zapret2 made for Yandex Stations.
@@ -161,8 +191,13 @@ pub fn from_bat(text: &str, dir: &Path) -> Vec<String> {
     out
 }
 
+/// zapret's fake ClientHello of www.google.com, the way nfqws is told of a file.
+fn fake_hello(dir: &Path) -> String {
+    format!("@{}", dir.join("fake").join("tls_clienthello_www_google_com.bin").display())
+}
+
 fn preset_args(index: usize, dir: &Path) -> Vec<String> {
-    let fake = format!("@{}", dir.join("fake").join("tls_clienthello_www_google_com.bin").display());
+    let fake = fake_hello(dir);
     let bin = format!("@{}/", dir.join("fake").display());
     // Split first: the folder may have spaces (only in tests; on the speaker it has none).
     PRESETS[index].1.split_whitespace().map(|a| a.replace("{FAKE}", &fake).replace("{BIN}", &bin)).collect()
@@ -363,8 +398,7 @@ pub fn start(dir: &Path, id: &str, custom: &str) -> Result<(), String> {
     if lua {
         cmd.args(lua_base(dir));
     }
-    cmd.arg(format!("--hostlist-domains={DOMAINS}"))
-        .args(&args)
+    cmd.args(profiles(&args, lua, crate::yt::through_zapret(), &fake_hello(dir)))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
@@ -421,6 +455,27 @@ pub fn restore(dir: &Path, bypass: &str, custom: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn youtube_is_touched_only_when_asked() {
+        let chosen: Vec<String> = ["--dpi-desync=fake,fakeddisorder", "--dpi-desync-repeats=6"].map(String::from).to_vec();
+        let alone = profiles(&chosen, false, false, "@f");
+        assert_eq!(alone, [format!("--hostlist-domains={DOMAINS}"), chosen[0].clone(), chosen[1].clone()], "as it always was");
+        // With YouTube: SoundCloud's part is the same, then a profile of YouTube's own.
+        let both = profiles(&chosen, false, true, "@f");
+        assert_eq!(both[..alone.len()], alone[..]);
+        assert_eq!(both[alone.len()], "--new");
+        let hosts = both[alone.len() + 1].strip_prefix("--hostlist-domains=").unwrap();
+        assert!(hosts.split(',').all(|d| !d.is_empty() && !d.contains(' ')) && !hosts.contains("soundcloud"), "{hosts}");
+        assert!(hosts.split(',').any(|d| d == "googlevideo.com"), "the sound itself is served from there");
+        // YouTube's own strategy, whatever was chosen for SoundCloud.
+        assert_eq!(
+            both[alone.len() + 2..],
+            ["--dpi-desync=fake,multisplit", "--dpi-desync-split-pos=1,midsld", "--dpi-desync-fooling=md5sig", "--dpi-desync-repeats=6"]
+        );
+        // nfqws2 speaks Lua: its own words for the same move.
+        assert!(profiles(&chosen, true, true, "@f").iter().any(|a| a.starts_with("--lua-desync=fakedsplit:pos=1,sld+1,midsld+1")));
+    }
 
     /// The TLS line (tcp 80,443, list-general) of «general (ALT11).bat» from
     /// github.com/Flowseal/zapret-discord-youtube (commit 4e71116, 2026-07): the

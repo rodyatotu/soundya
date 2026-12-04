@@ -210,6 +210,18 @@ fn choose(
 /// Addresses a name is known to answer on besides the one DNS gives.
 const KNOWN: [(&str, &[[u8; 4]]); 1] = [("api.telegram.org", &[[149, 154, 167, 220], [149, 154, 166, 110]])];
 
+/// The addresses worth trying. A Station has no IPv6 route, but its resolver hands out
+/// IPv6 addresses all the same: each costs a failed connection, and «Network is
+/// unreachable» from the last of them hid why the IPv4 one had failed (YouTube's servers,
+/// 2026-11-25). With an IPv4 address there, the IPv6 ones are left out.
+fn usable(all: Vec<SocketAddr>) -> Vec<SocketAddr> {
+    if all.iter().any(SocketAddr::is_ipv4) {
+        all.into_iter().filter(SocketAddr::is_ipv4).collect()
+    } else {
+        all
+    }
+}
+
 impl ureq::Resolver for Resolver {
     fn resolve(&self, netloc: &str) -> io::Result<Vec<SocketAddr>> {
         let (host, port) = netloc
@@ -218,7 +230,7 @@ impl ureq::Resolver for Resolver {
         let port: u16 = port.parse().map_err(io::Error::other)?;
         let host = host.trim_start_matches('[').trim_end_matches(']');
         // System resolver first (fails fast when 127.0.0.1:53 refuses).
-        let system: Vec<SocketAddr> = netloc.to_socket_addrs().map(Iterator::collect).unwrap_or_default();
+        let system: Vec<SocketAddr> = usable(netloc.to_socket_addrs().map(Iterator::collect).unwrap_or_default());
         let found = choose(host, system, || self.lookup(host), port);
         // The Bot API answers on more addresses than DNS hands out (one at a time). A provider
         // may drop the one given and let another through: both are offered, and the one that
@@ -356,9 +368,55 @@ fn resolver_running() -> bool {
     dir.flatten().any(|e| crate::fsx::read_string(&e.path().join("comm")).is_some_and(|c| c.trim() == "unbound"))
 }
 
-/// Once a minute: the names go to 127.0.0.1, nobody answers there twice in a row and no
-/// unbound runs → its settings are repaired (see `with_resolver_user`) and it is started
-/// the firmware's own way. Only on a Station that has this resolver and uses it.
+/// What one look at the Station's resolver calls for.
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum ResolverStep {
+    Wait,
+    Restart,
+}
+
+/// No unbound runs and nothing answers at 127.0.0.1. `broken`: the file it is started with
+/// has no «username», so it cannot start and there is nothing to wait for. Otherwise this
+/// may be the firmware's own restart (stop, a second, start): `dead` looks in a row first.
+/// After five restarts that did not help, one in ten minutes.
+fn resolver_step(broken: bool, dead: u32, tried: u32, since_try: Option<Duration>) -> ResolverStep {
+    if tried >= 5 && since_try.is_some_and(|t| t < Duration::from_secs(600)) {
+        return ResolverStep::Wait;
+    }
+    if broken || dead >= 2 {
+        ResolverStep::Restart
+    } else {
+        ResolverStep::Wait
+    }
+}
+
+/// Puts the missing «username» into one resolver file; true if the file was changed.
+fn fix_resolver_file(file: &str) -> bool {
+    use std::path::Path;
+    let Some(fixed) = crate::fsx::read_string(Path::new(file)).and_then(|t| with_resolver_user(&t)) else { return false };
+    // The firmware's file is kept beside it, once.
+    if file == RESOLVER_HEAD && !crate::fsx::exists(Path::new("/data/unbound.conf.head.bak-soundya")) {
+        let _ = crate::fsx::copy(Path::new(file), Path::new("/data/unbound.conf.head.bak-soundya"));
+    }
+    match std::fs::write(file, fixed) {
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!("dns: {file}: {e}");
+            false
+        }
+    }
+}
+
+/// Keeps the Station's own resolver alive (see `with_resolver_user`). Only on a Station
+/// that has this resolver.
+///
+/// The firmware writes /data/unbound.conf.head anew on every boot, without the line, so
+/// this is not done once: three seconds after the start and every ten seconds after that
+/// the line is put back, before the next Wi-Fi reconnect builds unbound's file from it.
+/// And where the names go to 127.0.0.1 and no unbound answers there, its file is repaired
+/// and it is started the firmware's own way — at once if the file is the reason. (0.6.3
+/// looked once a minute and waited for two: every boot began with two and a half minutes
+/// offline, the firmware reset Wi-Fi meanwhile and Alice behaved as if signed out.)
 pub fn keep_local_resolver() {
     use std::path::Path;
     if !crate::fsx::exists(Path::new(RESOLVER_INIT)) {
@@ -366,31 +424,39 @@ pub fn keep_local_resolver() {
     }
     std::thread::spawn(|| {
         let mut dead = 0u32;
+        let mut alive = 0u32;
         let mut tried = 0u32;
+        let mut told = 0u32;
+        let mut last_try: Option<std::time::Instant> = None;
+        let mut pause = 3;
         loop {
-            std::thread::sleep(Duration::from_secs(60));
+            std::thread::sleep(Duration::from_secs(pause));
+            pause = 10;
+            if fix_resolver_file(RESOLVER_HEAD) && told < 3 {
+                told += 1;
+                eprintln!("dns: {RESOLVER_HEAD}: the missing «username» is put in");
+            }
             let local = crate::fsx::read_string(Path::new("/etc/resolv.conf")).is_some_and(|t| t.lines().any(|l| l.trim() == "nameserver 127.0.0.1"));
             if !local || resolver_running() || query("ya.ru", "127.0.0.1").is_ok() {
                 dead = 0;
+                alive += 1;
+                // Five minutes up: the restarts that came before are forgotten.
+                if alive >= 30 {
+                    tried = 0;
+                }
                 continue;
             }
+            alive = 0;
             dead += 1;
-            // Twice in a row: the firmware's own restart (stop, a second, start) is not it.
-            if dead < 2 || tried >= 5 {
+            let broken = crate::fsx::read_string(Path::new(RESOLVER_CONF)).is_some_and(|t| with_resolver_user(&t).is_some());
+            if resolver_step(broken, dead, tried, last_try.map(|t| t.elapsed())) == ResolverStep::Wait {
                 continue;
             }
             tried += 1;
+            last_try = Some(std::time::Instant::now());
             eprintln!("dns: the Station's resolver (unbound) is not running; names do not resolve");
-            for file in [RESOLVER_HEAD, RESOLVER_CONF] {
-                let Some(fixed) = crate::fsx::read_string(Path::new(file)).and_then(|t| with_resolver_user(&t)) else { continue };
-                // The firmware's file is kept beside it, once.
-                if file == RESOLVER_HEAD && !crate::fsx::exists(Path::new("/data/unbound.conf.head.bak-soundya")) {
-                    let _ = crate::fsx::copy(Path::new(file), Path::new("/data/unbound.conf.head.bak-soundya"));
-                }
-                match std::fs::write(file, fixed) {
-                    Ok(()) => eprintln!("dns: {file}: the missing «username» is put in"),
-                    Err(e) => eprintln!("dns: {file}: {e}"),
-                }
+            if fix_resolver_file(RESOLVER_CONF) {
+                eprintln!("dns: {RESOLVER_CONF}: the missing «username» is put in");
             }
             let started = std::process::Command::new(RESOLVER_INIT)
                 .arg("restart")
@@ -410,6 +476,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_address_the_speaker_cannot_reach_is_not_tried() {
+        let v4: SocketAddr = "172.217.20.78:443".parse().unwrap();
+        let v6: SocketAddr = "[2a00:1450:4017:812::200e]:443".parse().unwrap();
+        assert_eq!(super::usable(vec![v6, v4, v6]), [v4]);
+        // Only IPv6 known: better to try it than to say the name was not found.
+        assert_eq!(super::usable(vec![v6]), [v6]);
+        assert!(super::usable(Vec::new()).is_empty());
+    }
+
+    #[test]
     fn the_resolver_gets_its_user() {
         // /data/unbound.conf.head as found on a Station Lite.
         let head = "server:\nforward-zone:\n\tname: \".\"\n\tforward-addr: \"77.88.8.1\"\n";
@@ -419,6 +495,19 @@ mod tests {
         // The firmware's own default already has it; a file that is something else is left.
         assert_eq!(with_resolver_user("server:\n\tverbosity: 1\n\tusername: \"nobody\"\n"), None);
         assert_eq!(with_resolver_user("forward-zone:\n\tname: \".\"\n"), None);
+    }
+
+    #[test]
+    fn a_resolver_that_cannot_start_is_not_waited_for() {
+        use ResolverStep::*;
+        // Its file has no «username»: restarted at the first look.
+        assert_eq!(resolver_step(true, 1, 0, None), Restart);
+        // The file is fine: this may be the firmware's own restart, a second look first.
+        assert_eq!(resolver_step(false, 1, 0, None), Wait);
+        assert_eq!(resolver_step(false, 2, 0, None), Restart);
+        // Five restarts did not help: one in ten minutes, not one every ten seconds.
+        assert_eq!(resolver_step(true, 9, 5, Some(Duration::from_secs(30))), Wait);
+        assert_eq!(resolver_step(true, 9, 5, Some(Duration::from_secs(601))), Restart);
     }
 
     #[test]

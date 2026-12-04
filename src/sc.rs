@@ -168,6 +168,10 @@ pub struct Track {
     pub permalink_url: Option<String>,
     #[serde(default)]
     pub artwork_url: Option<String>,
+    /// A YouTube video (its id) rather than a SoundCloud track: the sound is then
+    /// opened by `yt`, and `id` is `yt::id_of` of it.
+    #[serde(skip)]
+    pub yt: Option<String>,
 }
 
 impl Track {
@@ -183,6 +187,21 @@ impl Track {
             duration: None,
             permalink_url: None,
             artwork_url: None,
+            yt: None,
+        }
+    }
+
+    /// A YouTube video as a track of the same queue.
+    pub fn youtube(video: &str, title: &str, artist: &str, duration_ms: Option<u64>) -> Track {
+        Track {
+            id: crate::yt::id_of(video),
+            title: title.to_owned(),
+            user: Some(User { username: artist.to_owned(), avatar_url: None }),
+            duration: duration_ms.filter(|d| *d > 0),
+            permalink_url: Some(crate::yt::watch_link(video)),
+            artwork_url: Some(format!("https://i.ytimg.com/vi/{video}/mqdefault.jpg")),
+            yt: Some(video.to_owned()),
+            ..Track::from_id(0)
         }
     }
 
@@ -240,7 +259,8 @@ impl Track {
     /// «Слушать здесь» can start where the speaker is: MP3/AAC by skipping bytes,
     /// HLS from the segment holding the moment. Only a progressive MP4 cannot.
     pub fn stream_seekable(&self) -> bool {
-        self.transcoding().is_some_and(|(t, k)| t.format.protocol == "hls" || k != Kind::Mp4)
+        // YouTube comes as HLS: it starts at the segment of any moment.
+        self.yt.is_some() || self.transcoding().is_some_and(|(t, k)| t.format.protocol == "hls" || k != Kind::Mp4)
     }
 
     /// Why the speaker cannot play it, in words for the page and the log.
@@ -351,6 +371,8 @@ pub struct PlaylistInfo {
     pub link: String,
     /// Cover (t300x300): the playlist's own, else its first track's; "" if none.
     pub art: String,
+    /// "sc" or "yt": the small mark on the cover.
+    pub source: &'static str,
 }
 
 /// «Искать оригиналы» (the settings): search results without slowed / reverb / sped up
@@ -414,6 +436,7 @@ fn playlist_info(v: &Value) -> Option<PlaylistInfo> {
         _ => v.get("urn").and_then(Value::as_str)?.to_owned(),
     };
     Some(PlaylistInfo {
+        source: "sc",
         id,
         title: v.get("title").and_then(Value::as_str).unwrap_or("").to_owned(),
         user: v
@@ -1501,6 +1524,11 @@ impl Client {
     /// (not downloaded from the beginning); the third value is where its sound
     /// starts (ms; 0 for a progressive file, which starts at the beginning).
     pub fn open_from(&self, track: &Track, start_ms: u64) -> Res<(Box<dyn Read + Send + Sync>, Kind, u64)> {
+        // The one door every player goes through: a YouTube video is opened here too,
+        // by the same agent (and so through the same proxy or DPI bypass).
+        if let Some(video) = &track.yt {
+            return Ok(crate::yt::open(&crate::yt::via(&self.agent()), video, start_ms)?);
+        }
         let mut errors = Vec::new();
         let label = |t: &Transcoding| format!("{} {}", t.format.protocol, t.format.mime_type);
         let mut candidates = track.candidates();
@@ -1592,7 +1620,7 @@ pub fn test_proxy(proxy: &str) -> Res<String> {
     ))
 }
 
-type Refresh = Arc<dyn Fn() -> Option<String> + Send + Sync>;
+pub type Refresh = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 
 /// Track ids and system playlists («soundcloud:system-playlists:…») anywhere in
 /// a home page selection or a playlist.
@@ -1802,6 +1830,20 @@ impl Read for Http {
     }
 }
 
+/// The HLS media playlist at `url` as one stream of bytes, from the segment holding
+/// `start_ms`; `again` gives the playlist's address anew when its links have died. Also
+/// where the sound really starts (ms). For the other sources that come as HLS (`yt`).
+///
+/// `way`: every segment's address goes through it first (YouTube names a second server
+/// for when the nearest one cannot be reached).
+pub fn hls(agent: ureq::Agent, url: &str, again: Refresh, start_ms: u64, way: Option<Way>) -> Res<(Box<dyn Read + Send + Sync>, u64)> {
+    let (stream, started) = Hls::new(agent, url, again, start_ms)?;
+    Ok((Box::new(stream.by(way)), started))
+}
+
+/// Another address for a segment.
+pub type Way = fn(&str) -> String;
+
 /// Concatenates the segments of an HLS media playlist into one byte stream.
 pub struct Hls {
     agent: ureq::Agent,
@@ -1812,6 +1854,7 @@ pub struct Hls {
     next: usize,
     current: Option<Http>,
     refresh: Refresh,
+    way: Option<Way>,
 }
 
 pub fn parse_m3u8(base: &str, text: &str) -> Res<Vec<String>> {
@@ -1899,9 +1942,18 @@ impl Hls {
         let (plan, started) = segment_plan(&text, start_ms);
         if plan.iter().any(|&i| i >= urls.len()) {
             let plan = (0..urls.len()).collect();
-            return Ok((Self { agent, urls, plan, next: 0, current: None, refresh }, 0));
+            return Ok((Self { agent, urls, plan, next: 0, current: None, refresh, way: None }, 0));
         }
-        Ok((Self { agent, urls, plan, next: 0, current: None, refresh }, started))
+        Ok((Self { agent, urls, plan, next: 0, current: None, refresh, way: None }, started))
+    }
+
+    /// Every segment's address through `way`, now and after each reload.
+    fn by(mut self, way: Option<Way>) -> Self {
+        if let Some(way) = way {
+            self.urls = self.urls.iter().map(|u| way(u)).collect();
+        }
+        self.way = way;
+        self
     }
 
     fn reload(&mut self) -> bool {
@@ -1910,7 +1962,10 @@ impl Hls {
         let Ok(text) = resp.into_string() else { return false };
         match parse_m3u8(&url, &text) {
             Ok(urls) if urls.len() == self.urls.len() => {
-                self.urls = urls;
+                self.urls = match self.way {
+                    Some(way) => urls.iter().map(|u| way(u)).collect(),
+                    None => urls,
+                };
                 true
             }
             _ => false,

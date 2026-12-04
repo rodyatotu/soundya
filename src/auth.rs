@@ -44,7 +44,7 @@ pub fn set_pin(dir: &Path, pin: &str) {
 
 fn save(dir: &Path) {
     let list = SESSIONS.lock().unwrap().clone().unwrap_or_default().into_iter().collect::<Vec<_>>().join("\n");
-    if let Err(e) = crate::settings::write_synced(&sessions_file(dir), list.as_bytes()) {
+    if let Err(e) = crate::fsx::write_synced(&sessions_file(dir), list.as_bytes()) {
         eprintln!("auth: {e}");
     }
 }
