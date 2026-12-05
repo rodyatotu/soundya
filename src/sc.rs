@@ -383,6 +383,10 @@ pub fn set_originals(on: bool) {
     ORIGINALS.store(on, std::sync::atomic::Ordering::Release);
 }
 
+pub fn search_originals() -> bool {
+    ORIGINALS.load(std::sync::atomic::Ordering::Acquire)
+}
+
 /// What a title says the track is: 2 — a remade sound of someone's track (slowed, reverb,
 /// sped up, nightcore, 8D, bass boosted); 1 — another take on it (remix, cover, edit, live,
 /// instrumental); 0 — nothing of the kind, the original as far as a title can tell.
@@ -867,7 +871,7 @@ impl Client {
         for t in skipped.iter().take(5) {
             eprintln!("search: skipped {}: {}", t.name(), t.why_not_playable());
         }
-        if !ORIGINALS.load(std::sync::atomic::Ordering::Acquire) {
+        if !search_originals() {
             return Ok(ok);
         }
         let named: Vec<(String, Track)> = ok.into_iter().map(|t| (t.name(), t)).collect();

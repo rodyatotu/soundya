@@ -1077,9 +1077,14 @@
     <button class="icon psearchbtn" id="psearchbtn" onclick="toggleSearch()" title="Поиск" aria-label="Поиск" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></button>
     <div class="psearch" id="psearch" hidden>
     <div class="search">
-      <input type="text" id="query" placeholder="Трек, исполнитель, плейлист, альбом или ссылка soundcloud.com" autocomplete="off">
+      <input type="text" id="query" placeholder="Трек, исполнитель, плейлист, альбом или ссылка" autocomplete="off">
       <button class="primary" onclick="search()">Найти</button>
     </div>
+    <select id="querysource" aria-label="Где искать">
+      <option value="">По умолчанию</option>
+      <option value="soundcloud">SoundCloud</option>
+      <option value="youtube">YouTube</option>
+    </select>
     <div class="msg" id="searchmsg"></div>
     <div id="results"></div>
     </div>
@@ -1692,6 +1697,7 @@
     <div class="field">Музыка по умолчанию</div>
     <div class="seg" id="musicdefault" role="radiogroup">
       <button data-music="soundcloud" role="radio">SoundCloud</button>
+      <button data-music="youtube" role="radio">YouTube</button>
       <button data-music="yandex" role="radio">Яндекс Музыка</button>
     </div>
     <p class="hint" id="musichint"></p>
@@ -2499,6 +2505,8 @@
         <p class="hint">Что включать на «Алиса, включи Bonobo»?</p>
         <label class="check"><input type="radio" name="wizmusic" value="soundcloud"><span>SoundCloud
           <span class="hint">Яндекс Музыка — по словам «в яндекс музыке». Подписка не нужна.</span></span></label>
+        <label class="check"><input type="radio" name="wizmusic" value="youtube"><span>YouTube
+          <span class="hint">Колонка воспроизводит звук. Войдите в YouTube в настройках, чтобы слушать свои лайки и плейлисты.</span></span></label>
         <label class="check"><input type="radio" name="wizmusic" value="yandex"><span>Яндекс Музыка
           <span class="hint">SoundCloud — только по слову «саундклауд». Нужна подписка Яндекса.</span></span></label>
         <label class="check"><input type="checkbox" id="wizsc"><span>SoundCloud голосом вообще
@@ -4661,7 +4669,7 @@ function renderHome(s) {
       !st.soundcloud ? '' : login === 'refused' || login === 'offline' ? 'bad' : s.user ? 'good' : 'slow', () => openSettings('account')),
     stat('Соединение', { good: 'хорошее', slow: 'медленное', bad: 'плохое', down: 'нет связи', unknown: 'проверяю' }[net.level] || '—',
       net.level === 'good' ? 'good' : net.level === 'slow' ? 'slow' : net.level === 'unknown' ? '' : 'bad', () => openSettings('net')),
-    stat('Музыка по умолчанию', st.music_default === 'yandex' ? 'Яндекс Музыка' : 'SoundCloud', 'good', () => openSettings('speaker')),
+    stat('Музыка по умолчанию', MUSIC_NAMES[st.music_default] || 'SoundCloud', 'good', () => openSettings('speaker')),
     stat('AirPlay', !st.airplay ? 'выключен' : s.airplay && s.airplay.error ? 'ошибка' : s.airplay && s.airplay.active ? 'играет' : 'готов',
       !st.airplay ? '' : s.airplay && s.airplay.error ? 'bad' : 'good', () => openSettings('speaker', 'airplay')),
     stat('Приглушение', { smart: 'умное', calls: 'звонки', notify: 'уведомления', manual: 'вручную', off: 'выключено' }[st.duck_mode] || '—',
@@ -5838,8 +5846,10 @@ function closeAppHint() {
 appHint();
 
 // ---- музыка по умолчанию ----
+const MUSIC_NAMES = { soundcloud: 'SoundCloud', youtube: 'YouTube', yandex: 'Яндекс Музыка' };
 const MUSIC_HINT = {
   soundcloud: '«Алиса, включи Bonobo» — SoundCloud. «… в яндекс музыке», плейлист дня, подкасты, радио и книги остаются Алисе.',
+  youtube: '«Алиса, включи Bonobo» — YouTube. Для SoundCloud скажите «включи Bonobo в саундклауде». Для своих лайков и плейлистов войдите в YouTube в разделе «Аккаунт».',
   yandex: '«Алиса, включи Bonobo» — Яндекс Музыка (нужна подписка). SoundCloud — только когда он назван: «включи Bonobo в саундклауде», «включи мои лайки на саундклауде».',
 };
 async function saveLevelMusic() {
@@ -6155,7 +6165,7 @@ async function refresh(force = false) {
   state = { shuffle: !!s.shuffle, repeat: !!s.repeat, current_id: s.current_id, current_liked: !!s.current_liked, current_url: s.current_url };
   writes = !!s.writes;
   $('likebtn').style.display = writes ? '' : 'none';
-  $('plbtn').style.display = writes ? '' : 'none';
+  $('plbtn').style.display = writes && !/youtube\.com/.test(state.current_url || '') ? '' : 'none';
   $('openbtn').disabled = !state.current_url;
   { const where = /youtube\.com/.test(state.current_url || '') ? 'YouTube' : 'SoundCloud';
     $('openbtn').title = 'Открыть трек на ' + where; $('openbtn').setAttribute('aria-label', 'Открыть на ' + where); }
@@ -6379,7 +6389,8 @@ async function search() {
   }
   busy($('searchmsg'), 'Ищу…');
   box.innerHTML = '';
-  const r = await postJSON('search ' + q);
+  const service = $('querysource').value || settings.music_default;
+  const r = await postJSON((service === 'youtube' ? 'ytfind ' : 'search ') + q);
   if (r.error) { show($('searchmsg'), r.error, true); return; }
   $('searchmsg').textContent = '';
   if (!r.tracks.length && !r.playlists.length) { show($('searchmsg'), 'Ничего не нашлось', true); return; }
@@ -6390,7 +6401,7 @@ async function search() {
     busy($('searchmsg'), 'Включаю…');
     show($('searchmsg'), await post('/api/cmd', 'pick ' + i));
     refresh();
-  }, '', writes && settings.token ? heart(t.id, t.liked, refresh) : null)));
+  }, '', writes && (t.source === 'yt' ? settings.yt_library : settings.token) ? heart(t.id, t.liked, refresh) : null)));
   const lists = document.createElement('ul'); lists.className = 'list';
   playlistItems(lists, r.playlists, $('searchmsg'));
   const seg = document.createElement('div'); seg.className = 'seg rseg';

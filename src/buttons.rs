@@ -161,7 +161,8 @@ pub fn run(tx: Sender<Cmd>, shared: Arc<Shared>) {
                 }
                 last = Instant::now();
                 let playing = shared.playing.load(Ordering::Acquire);
-                let yandex_default = shared.keyword_only() || !shared.soundcloud();
+                let yandex_default = !shared.youtube_queue() && !shared.youtube_default()
+                    && (shared.keyword_only() || !shared.soundcloud());
                 let (intent, block) = on_press(playing, shared.alice_music(), yandex_default);
                 eprintln!("buttons: ▶‖ pressed, {}", match (&intent, block) { (Some(Intent::Pause), _) => "pause", (Some(_), _) => "play", (None, true) => "Alice's music paused", (None, false) => "left to Alice" });
                 last_block = block;
