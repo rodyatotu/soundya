@@ -1109,6 +1109,100 @@ pub fn read_public(v: &Value) -> (Vec<Track>, Option<String>) {
     (tracks, next_page(v))
 }
 
+/// A YouTube search page as playable audio tracks.
+pub fn read_search(v: &Value) -> Vec<Track> {
+    let mut rows = Vec::new();
+    find_all(v, "videoRenderer", &mut rows);
+    read_video_rows(rows)
+}
+
+fn read_video_rows(rows: Vec<&Value>) -> Vec<Track> {
+    let mut ids = std::collections::HashSet::new();
+    rows.into_iter()
+        .filter_map(|row| {
+            let id = row["videoId"].as_str().or_else(|| row["contentId"].as_str()).filter(|id| is_video_id(id))?;
+            let title = text(&row["title"]);
+            let title = if title.is_empty() {
+                row["metadata"]["lockupMetadataViewModel"]["title"]["content"].as_str().unwrap_or("").to_owned()
+            } else {
+                title
+            };
+            if title.is_empty() || row["isLiveContent"].as_bool() == Some(true) || !ids.insert(id) {
+                return None;
+            }
+            let artist = row.get("ownerText").or_else(|| row.get("shortBylineText")).map(text).unwrap_or_default();
+            let duration = clock(&text(&row["lengthText"]));
+            Some(Track::youtube(id, &title, artist.strip_suffix(" - Topic").unwrap_or(&artist), duration))
+        })
+        .collect()
+}
+
+/// Search public YouTube results. The video itself is loaded later through the normal player path.
+fn web(agent: &ureq::Agent, method: &str, mut body: Value) -> Result<Value, String> {
+    body["context"] = json!({ "client": { "clientName": "WEB", "clientVersion": WEB_VERSION, "hl": "ru", "gl": "US" } });
+    let (status, answer) = post(
+        agent,
+        &format!("https://www.youtube.com/youtubei/v1/{method}?prettyPrint=false"),
+        &body,
+        &[("X-YouTube-Client-Name", "1"), ("X-YouTube-Client-Version", WEB_VERSION), ("Origin", "https://www.youtube.com")],
+    )?;
+    if status >= 400 {
+        return Err(format!("YouTube ответил {status}"));
+    }
+    Ok(answer)
+}
+
+pub fn search(agent: &ureq::Agent, query: &str) -> Result<Vec<Track>, String> {
+    let answer = web(agent, "search", json!({ "query": query }))?;
+    let tracks = read_search(&answer);
+    if !crate::sc::search_originals() {
+        return Ok(tracks);
+    }
+    let titles = tracks.iter().map(|t| t.title.as_str()).collect::<Vec<_>>();
+    let order = crate::sc::originals_first(query, &titles);
+    let mut tracks = tracks.into_iter().map(Some).collect::<Vec<_>>();
+    Ok(order.into_iter().filter_map(|i| tracks[i].take()).collect())
+}
+
+pub fn search_playlists(agent: &ureq::Agent, query: &str) -> Result<Vec<Playlist>, String> {
+    let answer = web(agent, "search", json!({ "query": query, "params": "EgIQAw%3D%3D" }))?;
+    let mut rows = Vec::new();
+    find_all(&answer, "playlistRenderer", &mut rows);
+    find_all(&answer, "lockupViewModel", &mut rows);
+    Ok(rows.into_iter().filter_map(|row| {
+        let id = row["playlistId"].as_str().or_else(|| row["contentId"].as_str().filter(|_| {
+            row["contentType"] == "LOCKUP_CONTENT_TYPE_PLAYLIST"
+        }))?;
+        let title = text(&row["title"]);
+        let title = if title.is_empty() {
+            row["metadata"]["lockupMetadataViewModel"]["title"]["content"].as_str()?.to_owned()
+        } else {
+            title
+        };
+        (is_playlist_id(id) && !title.is_empty()).then(|| Playlist {
+            id: id.into(),
+            title,
+            count: number(&row["videoCount"]),
+            cover: None,
+        })
+    }).collect())
+}
+
+pub fn related(agent: &ureq::Agent, video: &str) -> Result<Vec<Track>, String> {
+    let answer = web(agent, "next", json!({ "videoId": video }))?;
+    let sidebar = &answer["contents"]["twoColumnWatchNextResults"]["secondaryResults"];
+    let mut rows = Vec::new();
+    for key in ["compactVideoRenderer", "videoRenderer", "lockupViewModel"] {
+        find_all(sidebar, key, &mut rows);
+    }
+    Ok(read_video_rows(rows).into_iter().filter(|t| t.yt.as_deref() != Some(video)).collect())
+}
+
+pub fn recommendations(agent: &ureq::Agent) -> Result<Vec<Track>, String> {
+    let answer = tv(agent, "browse", json!({ "browseId": "FEwhat_to_watch" }))?;
+    Ok(read_tiles(&answer).0)
+}
+
 /// The user's own playlists (signed in).
 pub fn playlists(agent: &ureq::Agent) -> Result<Vec<Playlist>, String> {
     Ok(read_playlists(&tv(agent, "browse", json!({ "browseId": "FEplaylist_aggregation" }))?))
@@ -1146,10 +1240,7 @@ pub fn tracks(agent: &ureq::Agent, playlist: &str) -> Result<Vec<Track>, String>
 /// A playlist anyone can open (public, or by its link), without an account.
 pub fn public_tracks(agent: &ureq::Agent, playlist: &str) -> Result<Vec<Track>, String> {
     let web = |body: Value| -> Result<Value, String> {
-        let mut body = body;
-        body["context"] = json!({ "client": { "clientName": "WEB", "clientVersion": WEB_VERSION, "hl": "ru", "gl": "US" } });
-        let (status, v) = post(agent, "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false", &body, &[("X-YouTube-Client-Name", "1"), ("X-YouTube-Client-Version", WEB_VERSION), ("Origin", "https://www.youtube.com")])?;
-        if status >= 400 { Err(format!("YouTube ответил {status}")) } else { Ok(v) }
+        web(agent, "browse", body)
     };
     let list = paged(web(json!({ "browseId": format!("VL{playlist}") }))?, 12, read_public, |token| web(json!({ "continuation": token })));
     if list.is_empty() {
@@ -1224,6 +1315,31 @@ mod tests {
         assert_eq!(t.yt.as_deref(), Some("S0Q4gqBUs7c"));
         // A refusal has no details.
         assert!(read_details(&json!({ "playabilityStatus": { "status": "LOGIN_REQUIRED" } }), "S0Q4gqBUs7c").is_none());
+    }
+
+    #[test]
+    fn public_search_rows_become_youtube_tracks() {
+        let response = json!({
+            "contents": { "twoColumnSearchResultsRenderer": { "primaryContents": {
+                "sectionListRenderer": { "contents": [{ "itemSectionRenderer": { "contents": [
+                    { "videoRenderer": {
+                        "videoId": "S0Q4gqBUs7c",
+                        "title": { "runs": [{ "text": "Kerala" }] },
+                        "ownerText": { "runs": [{ "text": "Bonobo - Topic" }] },
+                        "lengthText": { "simpleText": "3:57" }
+                    } },
+                    { "videoRenderer": {
+                        "videoId": "short",
+                        "title": { "simpleText": "Invalid ID" }
+                    } }
+                ] } }] }
+            } } }
+        });
+        let tracks = read_search(&response);
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].name(), "Bonobo — Kerala");
+        assert_eq!(tracks[0].duration, Some(237_000));
+        assert_eq!(tracks[0].yt.as_deref(), Some("S0Q4gqBUs7c"));
     }
 
     #[test]
