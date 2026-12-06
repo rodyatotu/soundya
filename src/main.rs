@@ -68,7 +68,7 @@ use std::{
     time::Duration,
 };
 
-use alice::Intent;
+use alice::{Intent, YouTubeRequest};
 use player::{Duck, Flags, Outcome};
 use sc::{Client, Track};
 use settings::Settings;
@@ -115,8 +115,10 @@ pub enum Cmd {
     User(Option<String>),
     /// A background load (search, playlist, likes…) finished.
     Loaded {
+        request_id: u64,
         what: String,
         result: sc::Res<Vec<Track>>,
+        asked: Option<(String, String)>,
         reply: Option<Sender<String>>,
     },
     /// Covers found for history entries saved without one: (link, cover, track id).
@@ -141,6 +143,8 @@ pub struct Shared {
     /// The current track's controls, so the ring can tell when sound is stuck loading.
     pub track: Mutex<Option<Arc<Flags>>>,
     keyword_only: AtomicBool,
+    youtube_default: AtomicBool,
+    youtube_queue: AtomicBool,
     /// A Windows PC is set up for voice commands.
     pc: AtomicBool,
     /// Telegram contact names as said («лиза», «лизе», «кошка»), for «напиши лизе …».
@@ -216,6 +220,12 @@ impl Shared {
     pub fn keyword_only(&self) -> bool {
         self.keyword_only.load(Ordering::Acquire)
     }
+    pub fn youtube_default(&self) -> bool {
+        self.youtube_default.load(Ordering::Acquire)
+    }
+    pub fn youtube_queue(&self) -> bool {
+        self.youtube_queue.load(Ordering::Acquire)
+    }
     pub fn pc_configured(&self) -> bool {
         self.pc.load(Ordering::Acquire)
     }
@@ -259,8 +269,9 @@ struct Controller {
     liked: HashSet<u64>,
     /// Attempts to restart the current track after a broken download.
     retries: u32,
-    /// What is being fetched from SoundCloud right now, for the page's spinner.
+    /// What is being fetched right now, for the page's spinner.
     loading: Mutex<Option<String>>,
+    load_id: u64,
     /// «Недавно играло» on the page.
     history: history::History,
     /// Connection checks failed in a row while a bypass was on, and when the
@@ -479,8 +490,8 @@ fn find_playlist<'a>(lists: &'a [sc::PlaylistInfo], name: &str) -> Option<&'a sc
 }
 
 /// Finds one of the account's playlists by (part of) its name.
-fn my_playlist(client: &Client, name: &str) -> sc::Res<Vec<Track>> {
-    let lists = library::library_all(client, false)?;
+fn my_playlist(client: &Client, name: &str, soundcloud_only: bool) -> sc::Res<Vec<Track>> {
+    let lists = if soundcloud_only { client.library()? } else { library::library_all(client, false)? };
     match find_playlist(&lists, name) {
         Some(p) => library::open_playlist(client, &p.id, &p.link),
         None => Err(format!("в ваших плейлистах нет «{name}»").into()),
@@ -510,6 +521,7 @@ impl Controller {
         }
         self.shared.active.store(active, Ordering::Release);
         self.shared.queue.store(!self.queue.is_empty(), Ordering::Release);
+        self.shared.youtube_queue.store(self.queue.get(self.pos).is_some_and(|t| t.yt.is_some()), Ordering::Release);
         self.shared.fetching.store(self.loading.lock().unwrap().is_some(), Ordering::Release);
         *self.shared.track.lock().unwrap() = self.flags.clone();
     }
@@ -1238,6 +1250,7 @@ impl Controller {
         new.alarm_volume = new.alarm_volume.clamp(1, volume::MAX);
         alarm::set_volume(new.alarm_volume, new.alarm_louder);
         self.shared.soundcloud.store(new.soundcloud, Ordering::Release);
+        self.shared.youtube_default.store(new.youtube_default(), Ordering::Release);
         let proxy_changed = new.use_proxy() != self.settings.use_proxy();
         // Only a save that passed all checks switches ADB (turning it off touches the device).
         adbkeep::configure(new.adb_keep);
@@ -1283,11 +1296,14 @@ impl Controller {
 
     /// Runs a slow SoundCloud request off the controller thread; the result comes back as `Loaded`.
     fn fetch(
-        &self,
+        &mut self,
         what: String,
         reply: Option<Sender<String>>,
         load: impl FnOnce(&Client) -> sc::Res<Vec<Track>> + Send + 'static,
     ) {
+        self.load_id = self.load_id.wrapping_add(1);
+        let request_id = self.load_id;
+        let asked = self.asked.take();
         *self.loading.lock().unwrap() = Some(what.clone());
         self.publish();
         self.share_status();
@@ -1295,15 +1311,25 @@ impl Controller {
         let tx = self.tx.clone();
         thread::spawn(move || {
             let result = load(&client);
-            let _ = tx.send(Cmd::Loaded { what, result, reply });
+            let _ = tx.send(Cmd::Loaded { request_id, what, result, asked, reply });
         });
     }
 
-    fn on_loaded(&mut self, what: String, result: sc::Res<Vec<Track>>, reply: Option<Sender<String>>) {
-        *self.loading.lock().unwrap() = None;
-        if result.as_ref().map_or(true, |t| t.is_empty()) {
-            self.asked = None;
+    fn on_loaded(
+        &mut self,
+        request_id: u64,
+        what: String,
+        result: sc::Res<Vec<Track>>,
+        asked: Option<(String, String)>,
+        reply: Option<Sender<String>>,
+    ) {
+        if request_id != self.load_id {
+            if let Some(reply) = reply {
+                send_to(&reply, "error: уже запрошено другое воспроизведение".into());
+            }
+            return;
         }
+        *self.loading.lock().unwrap() = None;
         self.publish();
         match result {
             Ok(mut tracks) if !tracks.is_empty() => {
@@ -1315,7 +1341,7 @@ impl Controller {
                 }
                 self.queue = tracks;
                 self.failures = 0;
-                if let Some((name, cmd)) = self.asked.take() {
+                if let Some((name, cmd)) = asked {
                     self.source_cmd = Some(cmd.clone());
                     self.history.set(name, cmd);
                 }
@@ -1331,14 +1357,23 @@ impl Controller {
                 pause_native_again(&self.shared);
                 respond(reply, &format!("OK {}", self.status()), None);
             }
-            Ok(_) => respond(
-                reply,
-                &format!("nothing found for {what:?}"),
-                Some(format!("Не нашла «{what}» на SoundCloud")),
-            ),
+            Ok(_) => {
+                let speech = if what.starts_with("YouTube: ") {
+                    format!("Не нашла «{}» на YouTube", what.trim_start_matches("YouTube: "))
+                } else {
+                    format!("Не нашла «{what}» на SoundCloud")
+                };
+                respond(reply, &format!("error: {speech}"), Some(speech));
+            }
             Err(e) => {
                 let e = blocked_hint(&e.to_string());
-                let speech = if e.contains("плейлистах нет") {
+                let speech = if what.starts_with("YouTube: ") {
+                    if e.starts_with("YouTube: ") {
+                        e.trim_start_matches("YouTube: ").to_owned()
+                    } else {
+                        "Не получилось загрузить YouTube. Попробуйте ещё раз".into()
+                    }
+                } else if e.contains("плейлистах нет") {
                     e.clone()
                 } else if e.contains("токен") {
                     "Вход в SoundCloud устарел. Обновите токен на странице колонки".into()
@@ -1933,16 +1968,111 @@ impl Controller {
         });
     }
 
+    fn youtube_music(&mut self, request: YouTubeRequest, reply: Option<Sender<String>>) {
+        use YouTubeRequest::*;
+        if !yt::on() {
+            let msg = "Включите YouTube в настройках Soundya";
+            respond(reply, &format!("error: {msg}"), Some(msg.into()));
+            return;
+        }
+        let current = self.queue.get(self.pos).and_then(|t| t.yt.clone());
+        if request == Default {
+            if current.is_some() {
+                self.intent(Intent::Resume, reply);
+            } else if yt::signed_in() {
+                self.youtube_music(Likes, reply);
+            } else {
+                let msg = "Скажите, что включить. Например, включи Bonobo на YouTube";
+                respond(reply, &format!("error: {msg}"), Some(msg.into()));
+            }
+            return;
+        }
+        if matches!(request, Likes | MyPlaylist(_)) && !yt::signed_in() {
+            let msg = "Войдите в аккаунт YouTube в настройках Soundya";
+            respond(reply, &format!("error: {msg}"), Some(msg.into()));
+            return;
+        }
+        let (label, cmd) = match &request {
+            Search(q) => (q.clone(), format!("ytsearch {q}")),
+            Playlist(q) => (format!("Плейлист «{q}»"), format!("ytplaylist {q}")),
+            MyPlaylist(q) => (format!("Мой плейлист «{q}»"), format!("ytmyplaylist {q}")),
+            Likes => ("Мои лайки".into(), "ytlikes".into()),
+            Recommend => ("Рекомендации".into(), "ytrecs".into()),
+            Default => unreachable!(),
+        };
+        let label = format!("YouTube: {label}");
+        self.asked = Some((label.clone(), cmd));
+        self.fetch(label, reply, move |client| {
+            let agent = yt::via(&client.agent());
+            match request {
+                Search(q) => {
+                    let query = alice::music_query(&q);
+                    let tracks = yt::search(&agent, &query)?;
+                    if tracks.is_empty() && query != q {
+                        Ok(yt::search(&agent, &q)?)
+                    } else {
+                        Ok(tracks)
+                    }
+                }
+                Playlist(ref name) | MyPlaylist(ref name) => {
+                    let personal = matches!(request, MyPlaylist(_));
+                    if yt::signed_in() {
+                        let lists = yt::playlists(&agent);
+                        if let Ok(lists) = &lists {
+                            let lists = lists.iter().cloned().map(library::youtube_list).collect::<Vec<_>>();
+                            if let Some(list) = find_playlist(&lists, name) {
+                                return library::open_playlist(client, &list.id, &list.link);
+                            }
+                        }
+                        if personal {
+                            lists?;
+                        }
+                    }
+                    if personal {
+                        return Err(format!("YouTube: В ваших плейлистах нет «{name}»").into());
+                    }
+                    let lists = yt::search_playlists(&agent, name)?;
+                    match lists.first() {
+                        Some(p) => Ok(yt::playlist(&agent, &p.id)?),
+                        None => Ok(Vec::new()),
+                    }
+                }
+                Likes => Ok(yt::tracks(&agent, yt::LIKED)?),
+                Recommend => {
+                    if let Some(ref video) = current {
+                        let tracks = yt::related(&agent, video)?;
+                        if !tracks.is_empty() {
+                            return Ok(tracks);
+                        }
+                    }
+                    if yt::signed_in() {
+                        Ok(yt::recommendations(&agent)?)
+                    } else {
+                        Err("YouTube: Войдите в YouTube или сначала включите любой трек с YouTube".into())
+                    }
+                }
+                Default => unreachable!(),
+            }
+        });
+    }
+
     fn intent(&mut self, intent: Intent, reply: Option<Sender<String>>) {
+        let (intent, soundcloud_only) = match intent {
+            Intent::SoundCloud(inner) => (*inner, true),
+            other => (other, false),
+        };
+        let prefix = if soundcloud_only { "sc" } else { "" };
         match intent {
             Intent::Likes => {
-                self.asked = Some(("Мои лайки".into(), "likes".into()));
-                self.fetch("лайки".into(), reply, library::all_likes)
+                self.asked = Some(("Мои лайки".into(), format!("{prefix}likes")));
+                self.fetch("лайки".into(), reply, move |c| {
+                    if soundcloud_only { c.likes() } else { library::all_likes(c) }
+                });
             }
             Intent::MyPlaylist(name) => {
-                self.asked = Some((format!("Мой плейлист «{name}»"), format!("myplaylist {name}")));
+                self.asked = Some((format!("Мой плейлист «{name}»"), format!("{prefix}myplaylist {name}")));
                 let n = name.clone();
-                self.fetch(name, reply, move |c| my_playlist(c, &n));
+                self.fetch(name, reply, move |c| my_playlist(c, &n, soundcloud_only));
             }
             Intent::Play(q) => {
                 self.asked = Some((format!("Поиск «{q}»"), format!("play {q}")));
@@ -1957,6 +2087,7 @@ impl Controller {
                     r => r,
                 });
             }
+            Intent::YouTube(request) => self.youtube_music(request, reply),
             Intent::Album(q) => {
                 self.asked = Some((format!("Альбом «{q}»"), format!("album {q}")));
                 let query = q.clone();
@@ -1968,12 +2099,12 @@ impl Controller {
             }
             Intent::Playlist(q) => {
                 // «Включи плейлист X»: the account's own playlists first, then SoundCloud search.
-                self.asked = Some((format!("Плейлист «{q}»"), format!("playlist {q}")));
+                self.asked = Some((format!("Плейлист «{q}»"), format!("{prefix}playlist {q}")));
                 let query = q.clone();
-                let mine = self.client.has_token() || yt::signed_in();
+                let mine = self.client.has_token() || (!soundcloud_only && yt::signed_in());
                 self.fetch(q, reply, move |c| {
                     if mine {
-                        if let Ok(tracks) = my_playlist(c, &query) {
+                        if let Ok(tracks) = my_playlist(c, &query, soundcloud_only) {
                             if !tracks.is_empty() {
                                 return Ok(tracks);
                             }
@@ -1991,12 +2122,13 @@ impl Controller {
                 self.fetch("рекомендации".into(), reply, move |c| c.recommendations(seed));
             }
             Intent::Default => {
-                if !self.queue.is_empty() {
+                if !self.queue.is_empty() && (!soundcloud_only || !self.shared.youtube_queue()) {
                     self.set_paused(false);
                     pause_native_again(&self.shared);
                     respond(reply, "OK", None);
                 } else if self.client.has_token() {
-                    self.intent(Intent::Likes, reply);
+                    let likes = if soundcloud_only { Intent::SoundCloud(Box::new(Intent::Likes)) } else { Intent::Likes };
+                    self.intent(likes, reply);
                 } else {
                     respond(
                         reply,
@@ -2005,7 +2137,8 @@ impl Controller {
                     );
                 }
             }
-                        Intent::Shuffled(inner) => {
+            Intent::SoundCloud(_) => unreachable!(),
+            Intent::Shuffled(inner) => {
                 self.shuffle = true;
                 self.intent(*inner, reply);
             }
@@ -2025,7 +2158,8 @@ impl Controller {
             Intent::Resume if self.queue.is_empty() => {
                 // Nothing to go back to (soundya was restarted): same as «включи саундклауд».
                 eprintln!("voice: nothing to resume; starting likes instead");
-                self.intent(Intent::Default, reply);
+                let start = if self.settings.youtube_default() { Intent::YouTube(YouTubeRequest::Default) } else { Intent::Default };
+                self.intent(start, reply);
             }
             Intent::Resume => {
                 // «Продолжи» reaches Alice's own player too: her paused Yandex
@@ -2613,6 +2747,14 @@ impl Controller {
                 self.fetch(format!("ссылку «{name}»"), Some(reply), move |c| c.resolve(&l));
             }
             "play" if !arg.is_empty() => self.intent(Intent::Play(arg), Some(reply)),
+            "ytsearch" if !arg.is_empty() => self.youtube_music(YouTubeRequest::Search(arg), Some(reply)),
+            "ytplaylist" if !arg.is_empty() => self.youtube_music(YouTubeRequest::Playlist(arg), Some(reply)),
+            "ytmyplaylist" if !arg.is_empty() => self.youtube_music(YouTubeRequest::MyPlaylist(arg), Some(reply)),
+            "ytlikes" => self.youtube_music(YouTubeRequest::Likes, Some(reply)),
+            "ytrecs" => self.youtube_music(YouTubeRequest::Recommend, Some(reply)),
+            "sclikes" => self.intent(Intent::SoundCloud(Box::new(Intent::Likes)), Some(reply)),
+            "scplaylist" if !arg.is_empty() => self.intent(Intent::SoundCloud(Box::new(Intent::Playlist(arg))), Some(reply)),
+            "scmyplaylist" if !arg.is_empty() => self.intent(Intent::SoundCloud(Box::new(Intent::MyPlaylist(arg))), Some(reply)),
             "play" | "resume" => self.intent(Intent::Resume, Some(reply)),
             "playlist" if !arg.is_empty() => self.intent(Intent::Playlist(arg), Some(reply)),
             "album" if !arg.is_empty() => self.intent(Intent::Album(arg), Some(reply)),
@@ -2942,14 +3084,15 @@ impl Controller {
                 if let Some((phrase, _)) = self.shared.macros().into_iter().find(|(p, _)| alice::macro_matches(&norm, p)) {
                     return send_to(&reply, format!("OK: сценарий «{phrase}» (не запускаю)"));
                 }
-                if let Some(steps) = alice::chain(&arg, self.settings.keyword_only) {
+                let youtube_default = self.settings.youtube_default();
+                if let Some(steps) = alice::chain_for_music(&arg, self.settings.keyword_only, youtube_default) {
                     if let Some(bad) = steps.iter().find(|i| !alice::owns_now(i, &self.shared)) {
                         return send_to(&reply, format!("Алисе: в цепочке {bad:?} сейчас не наше"));
                     }
                     eprintln!("hear: {arg:?} -> chain {steps:?}");
                     return run_chain(self.tx.clone(), steps, Some(reply));
                 }
-                match alice::intent(&arg, self.settings.keyword_only) {
+                match alice::intent_for_music(&arg, self.settings.keyword_only, youtube_default) {
                     None => send_to(&reply, "Алисе: soundya эту фразу не берёт".into()),
                     Some(i) if !alice::owns_now(&i, &self.shared) => send_to(&reply, format!("Алисе: {i:?} сейчас не наше")),
                     Some(i) => {
@@ -3651,19 +3794,36 @@ impl Controller {
                             let dir = self.dir.clone();
                             thread::spawn(move || send_to(&reply, probe::run(&dir).to_string()));
                         }
-                        "search" if !arg.is_empty() => {
+                        "search" | "ytfind" if !arg.is_empty() => {
+                            let youtube = cmd == "ytfind";
                             let client = self.client.clone();
                             let tx = self.tx.clone();
                             let liked = self.liked.clone();
                             thread::spawn(move || {
-                                let r = match client.search_all(&arg) {
+                                let found: sc::Res<_> = if youtube {
+                                    (|| {
+                                        if !yt::on() {
+                                            return Err("Включите YouTube в настройках Soundya".into());
+                                        }
+                                        let agent = yt::via(&client.agent());
+                                        let tracks = yt::search(&agent, &arg)?;
+                                        let playlists = yt::search_playlists(&agent, &arg).unwrap_or_default();
+                                        Ok((tracks, playlists.into_iter().map(library::youtube_list).collect()))
+                                    })()
+                                } else {
+                                    client.search_all(&arg)
+                                };
+                                let r = match found {
                                     Ok((tracks, mut lists)) => {
-                                        lists.splice(0..0, library::youtube_lists(&client).into_iter().filter(|p| library::named_like(&p.title, &arg)));
+                                        if !youtube {
+                                            lists.splice(0..0, library::youtube_lists(&client).into_iter().filter(|p| library::named_like(&p.title, &arg)));
+                                        }
                                         let json = serde_json::json!({
                                             "tracks": tracks.iter().map(|t| serde_json::json!({
                                                 "name": t.name(),
                                                 "id": t.id,
                                                 "liked": liked.contains(&t.id),
+                                                "source": if t.yt.is_some() { "yt" } else { "sc" },
                                                 "duration_ms": t.duration.unwrap_or(0),
                                             })).collect::<Vec<_>>(),
                                             "playlists": lists,
@@ -3772,7 +3932,7 @@ impl Controller {
                     }
                 }
                 Cmd::Ended(..) => {}
-                Cmd::Loaded { what, result, reply } => self.on_loaded(what, result, reply),
+                Cmd::Loaded { request_id, what, result, asked, reply } => self.on_loaded(request_id, what, result, asked, reply),
                 Cmd::Related(token, result) => self.on_related(token, result),
                 Cmd::HistoryArt(found) => {
                     for (link, art, id) in found {
@@ -4308,6 +4468,8 @@ fn daemon() {
         fetching: AtomicBool::new(false),
         track: Mutex::new(None),
         keyword_only: AtomicBool::new(settings.keyword_only),
+        youtube_default: AtomicBool::new(settings.youtube_default()),
+        youtube_queue: AtomicBool::new(false),
         pc: AtomicBool::new(settings.pc_configured()),
         contacts: Mutex::new(contact_names(&settings)),
         macros: Mutex::new(macro_list(&settings)),
@@ -4459,6 +4621,7 @@ fn daemon() {
         liked: HashSet::new(),
         retries: 0,
         loading: Mutex::new(None),
+        load_id: 0,
         history: history::History::load(&state_dir()),
         net_fails: 0,
         repicked: None,

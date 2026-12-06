@@ -87,15 +87,11 @@ pub fn like_on(client: &Client, id: u64, video: Option<&str>, on: bool) -> sc::R
     }
 }
 
-/// What to go on with after `track`. YouTube has no «related» to ask for, so for a video
-/// it is what SoundCloud plays after the same song.
+/// What to play next on the same service as the current track.
 pub fn related_to(client: &Client, track: &Track) -> sc::Res<Vec<Track>> {
-    if track.yt.is_none() {
-        return client.related(track.id);
-    }
-    match client.search_tracks(&track.name())?.first() {
-        Some(same) => client.related(same.id),
-        None => Ok(Vec::new()),
+    match &track.yt {
+        Some(video) => Ok(yt::related(&yt::via(&client.agent()), video)?),
+        None => client.related(track.id),
     }
 }
 

@@ -1143,14 +1143,25 @@ impl Settings {
     /// Keeps «Музыка по умолчанию» and the older «только по слову саундклауд»
     /// switch in step: whichever of the two the page changed wins.
     pub fn sync_music(&mut self, old: &Settings) {
-        if !matches!(self.music_default.as_str(), "soundcloud" | "yandex") {
+        if !matches!(self.music_default.as_str(), "soundcloud" | "youtube" | "yandex") {
             self.music_default = old.music_default.clone();
+        }
+        if self.music_default == "youtube" {
+            if old.music_default != "youtube" {
+                self.yt_on = true;
+            } else if old.yt_on && !self.yt_on {
+                self.music_default = if self.soundcloud { "soundcloud" } else { "yandex" }.into();
+            }
         }
         if self.music_default != old.music_default {
             self.keyword_only = self.music_default == "yandex";
         } else if self.keyword_only != old.keyword_only {
             self.music_default = if self.keyword_only { "yandex" } else { "soundcloud" }.into();
         }
+    }
+
+    pub fn youtube_default(&self) -> bool {
+        self.yt_on && self.music_default == "youtube"
     }
 
     /// Proxy with the password hidden, for showing on the page.
@@ -1399,6 +1410,13 @@ mod tests {
         let mut junk = Settings { music_default: "spotify".into(), ..old.clone() };
         junk.sync_music(&old);
         assert_eq!(junk.music_default, "soundcloud");
+        let mut youtube = Settings { music_default: "youtube".into(), ..new };
+        youtube.sync_music(&old);
+        assert!(youtube.youtube_default() && !youtube.keyword_only);
+        let mut disabled = Settings { yt_on: false, soundcloud: false, ..youtube.clone() };
+        disabled.sync_music(&youtube);
+        assert_eq!(disabled.music_default, "yandex");
+        assert!(disabled.keyword_only);
     }
 
     #[test]

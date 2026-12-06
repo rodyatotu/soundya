@@ -21,6 +21,9 @@ const MAX_FRAME: usize = 512 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Intent {
     Play(String),
+    /// An explicitly requested YouTube search: «включи … на ютубе».
+    YouTube(YouTubeRequest),
+    SoundCloud(Box<Intent>),
     Playlist(String),
     /// «Включи альбом …»: a SoundCloud album (falls back to a playlist).
     Album(String),
@@ -1848,7 +1851,13 @@ pub fn plain_command(text: &str) -> String {
 ///   verb («включи битлз и роллинг стоунз» is one request).
 /// - The device carries over: after «включи проектор», «открой впн» and «найди фильм» are
 ///   the projector's without naming it again; after a computer's command, the computer's.
-pub fn chain(text: &str, keyword_only: bool) -> Option<Vec<Intent>> {
+#[cfg(test)]
+fn chain(text: &str, keyword_only: bool) -> Option<Vec<Intent>> {
+    chain_for_music(text, keyword_only, false)
+}
+
+pub fn chain_for_music(text: &str, keyword_only: bool, youtube_default: bool) -> Option<Vec<Intent>> {
+    let intent = |phrase: &str| intent_for_music(phrase, keyword_only, youtube_default);
     let n = normalize(text);
     // «Ответь …», «напомни …», «запиши …»: the rest is the user's own words, never commands.
     const FREE_TEXT: [&str; 9] = ["ответь", "напиши", "напомни", "запиши", "добавь", "скажи", "отправь", "передай", "сообщи"];
@@ -1876,7 +1885,7 @@ pub fn chain(text: &str, keyword_only: bool) -> Option<Vec<Intent>> {
                 parts.push(words[from..i].join(" "));
                 from = i + 1;
             } else if starts_command(words[i]) && words[i - 1] != "и" {
-                let whole = intent(&words[from..i].join(" "), keyword_only);
+                let whole = intent(&words[from..i].join(" "));
                 if whole.is_some_and(|w| !matches!(w, Intent::Ask(_) | Intent::Tv(TvAction::Unclear))) {
                     parts.push(words[from..i].join(" "));
                     from = i;
@@ -1895,11 +1904,11 @@ pub fn chain(text: &str, keyword_only: bool) -> Option<Vec<Intent>> {
     // The device the previous command was for: (a TV?, its name if it was named).
     let mut on: Option<(bool, Option<String>)> = None;
     for p in &parts {
-        let alone = intent(p, keyword_only);
+        let alone = intent(p);
         let carried = match &on {
             Some((tv, name)) if !names_device(p) => {
                 let place = if *tv { "на телевизоре" } else { "на компьютере" };
-                let there = intent(&format!("{p} {place}"), keyword_only).filter(|i| !matches!(i, Intent::Tv(TvAction::Unclear)));
+                let there = intent(&format!("{p} {place}")).filter(|i| !matches!(i, Intent::Tv(TvAction::Unclear)));
                 // Aimed at the same named one («…в спальне»).
                 there.map(|i| match (name, i) {
                     (Some(name), i @ (Intent::Tv(_) | Intent::Pc(_))) => Intent::On(name.clone(), Box::new(i)),
@@ -1987,6 +1996,10 @@ fn starts_command(part: &str) -> bool {
 }
 
 pub fn intent(text: &str, keyword_only: bool) -> Option<Intent> {
+    intent_for_music(text, keyword_only, false)
+}
+
+pub fn intent_for_music(text: &str, keyword_only: bool, youtube_default: bool) -> Option<Intent> {
     let text = &plain_command(text);
     // A TV or computer named by the user: its command, aimed at it.
     let devices = DEVICES.lock().unwrap().clone();
@@ -1999,7 +2012,11 @@ pub fn intent(text: &str, keyword_only: bool) -> Option<Intent> {
             }
         }
     }
-    intent_plain(text, keyword_only).or_else(|| tv_unclear(text))
+    let parsed = intent_plain(text, keyword_only && !youtube_default).or_else(|| tv_unclear(text))?;
+    if youtube_default {
+        return Some(if strip_service(&normalize(text)).1 { for_soundcloud(parsed) } else { for_youtube(parsed) });
+    }
+    Some(parsed)
 }
 
 fn intent_plain(text: &str, keyword_only: bool) -> Option<Intent> {
@@ -2120,7 +2137,17 @@ fn intent_plain(text: &str, keyword_only: bool) -> Option<Intent> {
     if let Some(action) = pc_question(&normalize(text)).filter(|a| pc_allowed(&normalize(text), a, true, &rules)) {
         return Some(Intent::Pc(action));
     }
-    if let Some((action, named)) = pc_named(&normalize(text)) {
+    let normalized = normalize(text);
+    let pc = pc_named(&normalized);
+    // «Найди песню … на YouTube» is music search even when the general PC search
+    // route is enabled. Explicitly naming the PC still takes precedence.
+    let music_marker = normalized.split_whitespace().any(|word| matches!(word, "песню" | "трек" | "музыку" | "альбом" | "плейлист" | "лайки" | "рекомендации"));
+    if music_marker && !pc.as_ref().is_some_and(|(_, named)| *named) {
+        if let Some(intent) = youtube_intent(&normalized) {
+            return Some(intent);
+        }
+    }
+    if let Some((action, named)) = pc {
         // «Закрой окно» for Home Assistant, «выключи компьютер» by his own automation:
         // what the «Компьютер» menu leaves to Alice stays hers.
         if pc_allowed(&normalize(text), &action, named, &rules) {
@@ -2131,6 +2158,15 @@ fn intent_plain(text: &str, keyword_only: bool) -> Option<Intent> {
     if let Some(a) = tv_named_rest(&normalize(text), true) {
         return Some(Intent::Tv(a));
     }
+    // A named TV / PC above keeps its request; otherwise an explicit YouTube source is
+    // independent of the default music service and must not fall through to SoundCloud.
+    if let Some(intent) = youtube_intent(&normalized) {
+        return Some(intent);
+    }
+    music_intent(text, keyword_only)
+}
+
+fn music_intent(text: &str, keyword_only: bool) -> Option<Intent> {
     // «Включи бонобо в яндекс музыке», «продолжи в яндекс музыке»: Alice's, whatever the mode.
     if names_yandex(&normalize(text)) {
         let n = normalize(text);
@@ -2210,6 +2246,56 @@ fn intent_plain(text: &str, keyword_only: bool) -> Option<Intent> {
         };
     }
     intent_core(text, keyword_only)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum YouTubeRequest {
+    Search(String),
+    Playlist(String),
+    MyPlaylist(String),
+    Likes,
+    Default,
+    Recommend,
+}
+
+fn for_youtube(intent: Intent) -> Intent {
+    use YouTubeRequest::*;
+    Intent::YouTube(match intent {
+        Intent::Play(query) => Search(query),
+        Intent::Album(name) => Search(format!("{name} full album")),
+        Intent::Playlist(name) => Playlist(name),
+        Intent::MyPlaylist(name) => MyPlaylist(name),
+        Intent::Likes => Likes,
+        Intent::Default => Default,
+        Intent::Recommend => Recommend,
+        Intent::Shuffled(inner) => return Intent::Shuffled(Box::new(for_youtube(*inner))),
+        other => return other,
+    })
+}
+
+fn for_soundcloud(intent: Intent) -> Intent {
+    match intent {
+        Intent::Likes | Intent::Default | Intent::MyPlaylist(_) | Intent::Playlist(_) => Intent::SoundCloud(Box::new(intent)),
+        Intent::Shuffled(inner) => Intent::Shuffled(Box::new(for_soundcloud(*inner))),
+        other => other,
+    }
+}
+
+fn youtube_intent(text: &str) -> Option<Intent> {
+    let (verb, rest) = text.split_once(' ')?;
+    let verb = match verb {
+        "найди" | "поищи" => "включи",
+        "включи" | "поставь" | "запусти" | "сыграй" | "играй" | "перемешай" => verb,
+        _ => return None,
+    };
+    let words: Vec<_> = rest.split_whitespace().collect();
+    let at = words.windows(2).position(|pair| {
+        matches!(pair[0], "на" | "в" | "с" | "из")
+            && matches!(pair[1], "youtube" | "ютуб" | "ютубе" | "ютуба" | "ютюб" | "ютюбе" | "ютьюб" | "ютьюбе")
+    })?;
+    let query = words[..at].iter().chain(&words[at + 2..]).copied().collect::<Vec<_>>().join(" ");
+    // Reuse the music parser with an explicit service so the request wins over the default.
+    music_intent(&format!("{verb} {query} в саундклауде"), false).map(for_youtube)
 }
 
 fn intent_core(text: &str, keyword_only: bool) -> Option<Intent> {
@@ -2824,7 +2910,9 @@ fn read_frames(
             // Several commands in one phrase («включи проектор, открой впн и найди фильм»):
             // all of them soundya's, or it is not a chain.
             if !crate::alarm::ringing() {
-                if let Some(steps) = chain(&text, shared.keyword_only()).filter(|c| c.iter().all(|i| owns(i, &Who::of(shared)))) {
+                if let Some(steps) = chain_for_music(&text, shared.keyword_only(), shared.youtube_default())
+                    .filter(|c| c.iter().all(|i| voice_enabled(i, shared) && owns(i, &Who::of(shared))))
+                {
                     eprintln!("voice: {text:?} -> chain {steps:?}");
                     take();
                     clear_question();
@@ -2835,7 +2923,7 @@ fn read_frames(
             let intent = contact_allowed(&text)
                 .then(|| message_to_contact(&text, &shared.contact_names()))
                 .flatten()
-                .or_else(|| intent(&text, shared.keyword_only()));
+                .or_else(|| intent_for_music(&text, shared.keyword_only(), shared.youtube_default()));
             let Some(intent) = intent else {
                 // «Включи радио», «включи яндекс музыку»…: her music from now on.
                 if starts_music(&text) {
@@ -2862,13 +2950,7 @@ fn read_frames(
                 crate::volume::heard(&text);
                 continue;
             }
-            // SoundCloud switched off in the settings: only the PC, the TV and
-            // messages are ours; all music stays Alice's.
-            let music = !matches!(
-                intent,
-                Intent::Pc(_) | Intent::Tv(_) | Intent::On(..) | Intent::Address | Intent::SleepTimer(None) | Intent::BtOut(_) | Intent::Listen | Intent::BtFind | Intent::BtConnect(..) | Intent::Ask(_) | Intent::Duck(_) | Intent::VoiceLevel(_) | Intent::UpdateConfirm(_) | Intent::Timer(_) | Intent::Planner(_) | Intent::TgReply(_) | Intent::TgConfirm(_)
-            ) && !is_alarm(&intent);
-            if music && !shared.soundcloud() {
+            if !voice_enabled(&intent, shared) {
                 eprintln!("voice: {text:?} left to Alice (SoundCloud is off)");
                 crate::volume::heard(&text);
                 continue;
@@ -2895,7 +2977,7 @@ fn read_frames(
             take();
             // The owner moved on: the question he did not answer is over.
             clear_question();
-            if music {
+            if music_command(&intent) {
                 tv_forget_pause();
             }
             let _ = tx.send(Cmd::Voice(intent));
@@ -2903,6 +2985,28 @@ fn read_frames(
         if data.capacity() > 64 * 1024 {
             data = Vec::with_capacity(4096);
         }
+    }
+}
+
+fn music_command(intent: &Intent) -> bool {
+    !matches!(
+        intent,
+        Intent::Pc(_) | Intent::Tv(_) | Intent::On(..) | Intent::Address | Intent::SleepTimer(None) |
+        Intent::BtOut(_) | Intent::Listen | Intent::BtFind | Intent::BtConnect(..) | Intent::Ask(_) |
+        Intent::Duck(_) | Intent::VoiceLevel(_) | Intent::UpdateConfirm(_) | Intent::Timer(_) |
+        Intent::Planner(_) | Intent::TgReply(_) | Intent::TgConfirm(_)
+    ) && !is_alarm(intent)
+}
+
+fn voice_enabled(intent: &Intent, shared: &Shared) -> bool {
+    match intent {
+        Intent::YouTube(_) => true,
+        Intent::SoundCloud(_) => shared.soundcloud(),
+        Intent::Shuffled(inner) => voice_enabled(inner, shared),
+        Intent::Play(_) | Intent::Album(_) | Intent::Playlist(_) | Intent::MyPlaylist(_) |
+        Intent::Likes | Intent::Default | Intent::Recommend => shared.soundcloud(),
+        Intent::Resume if shared.youtube_default() => true,
+        other => !music_command(other) || shared.soundcloud() || shared.youtube_queue(),
     }
 }
 
@@ -2968,6 +3072,8 @@ pub fn owns(intent: &Intent, w: &Who) -> bool {
         Intent::Pause => w.playing,
         Intent::Next | Intent::Previous if w.keyword_only => w.playing,
         Intent::Play(_)
+        | Intent::YouTube(_)
+        | Intent::SoundCloud(_)
         | Intent::Album(_)
         | Intent::Playlist(_)
         | Intent::Likes
@@ -3002,7 +3108,7 @@ pub fn owns(intent: &Intent, w: &Who) -> bool {
 /// `owns` for what plays right now (the panel's «hear» in the developer build).
 #[cfg(feature = "dev")]
 pub fn owns_now(intent: &Intent, shared: &Shared) -> bool {
-    owns(intent, &Who::of(shared))
+    voice_enabled(intent, shared) && owns(intent, &Who::of(shared))
 }
 
 /// Where the music comes from, for the page: "soundcloud", "airplay",
@@ -3023,7 +3129,11 @@ pub fn source(w: &Who) -> &'static str {
 }
 
 pub fn source_of(s: &Shared) -> &'static str {
-    source(&Who::of(s))
+    match (source(&Who::of(s)), s.youtube_queue()) {
+        ("soundcloud", true) => "youtube",
+        ("soundcloud_paused", true) => "youtube_paused",
+        (other, _) => other,
+    }
 }
 
 pub fn watch(tx: Sender<Cmd>, shared: std::sync::Arc<Shared>) {
@@ -3061,6 +3171,7 @@ mod tests {
                 Some(Intent::VoiceLevel(_)) => "VoiceLevel".into(),
                 Some(Intent::Shuffled(_)) => "Shuffled".into(),
                 Some(Intent::Play(_)) => "Play".into(),
+                Some(Intent::YouTube(_)) => "YouTube".into(),
                 Some(Intent::Playlist(_)) => "Playlist".into(),
                 Some(Intent::Album(_)) => "Album".into(),
                 Some(Intent::MyPlaylist(_)) => "MyPlaylist".into(),
@@ -3071,6 +3182,7 @@ mod tests {
         // (phrase, «только по слову саундклауд» / Яндекс Музыка по умолчанию, expected)
         let rows: &[(&str, bool, &str)] = &[
             ("открой ютуб на телевизоре", false, "Tv"),
+            ("включи lo-fi на ютубе", false, "YouTube"),
             ("повтори адрес", false, "Address"),
             ("включи музыку в наушниках", false, "BtOut(true)"),
             ("переключи звук на наушники", true, "BtOut(true)"),
@@ -3364,6 +3476,10 @@ mod tests {
             intent("включи bonobo в саундклауде", true),
             Some(Intent::Play("bonobo".into()))
         );
+        for phrase in ["включи лофи на ютубе", "найди песню daft punk на YouTube", "включи на ютубе spring blender"] {
+            assert!(matches!(intent(phrase, false), Some(Intent::YouTube(_))), "{phrase}");
+        }
+        assert_eq!(intent("включи лофи на ютубе", false), Some(Intent::YouTube(YouTubeRequest::Search("лофи".into()))));
         // Keyword mode: Alice's music (SoundCloud steps aside), but «включи свет» stays plainly hers.
         assert_eq!(intent("включи bonobo", true), Some(Intent::ToAlice));
         assert_eq!(intent("включи свет", true), None);
@@ -3462,6 +3578,23 @@ mod tests {
         for s in ["включи свет", "поставь таймер на пять минут", "включи блютуз", "какая погода"] {
             assert_eq!(intent(s, false), None, "{s}");
         }
+    }
+
+    #[test]
+    fn youtube_default_uses_the_music_parser_and_preserves_service_overrides() {
+        use YouTubeRequest::*;
+        let parse = |phrase| intent_for_music(phrase, false, true);
+        assert_eq!(parse("включи Bonobo"), Some(Intent::YouTube(Search("bonobo".into()))));
+        assert_eq!(parse("включи мои лайки"), Some(Intent::YouTube(Likes)));
+        assert_eq!(parse("включи мой плейлист в дорогу на ютубе"), Some(Intent::YouTube(MyPlaylist("в дорогу".into()))));
+        assert_eq!(parse("включи Bonobo в саундклауде"), Some(Intent::Play("bonobo".into())));
+        assert_eq!(parse("включи мои лайки в саундклауде"), Some(Intent::SoundCloud(Box::new(Intent::Likes))));
+        assert_eq!(parse("включи Bonobo в яндекс музыке"), Some(Intent::ToAlice));
+        assert_eq!(parse("включи Bonobo на YouTube вперемешку"), Some(Intent::Shuffled(Box::new(Intent::YouTube(Search("bonobo".into()))))));
+        assert_eq!(parse("включи свет"), None);
+        assert!(matches!(parse("включи на ютубе котиков на проекторе"), Some(Intent::Tv(TvAction::YouTube(_)))));
+        assert_eq!(chain_for_music("включи bonobo и поставь на паузу", false, true),
+            Some(vec![Intent::YouTube(Search("bonobo".into())), Intent::Pause]));
     }
 
     #[test]
