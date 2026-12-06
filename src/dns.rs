@@ -332,31 +332,55 @@ fn query(host: &str, server: &str) -> io::Result<Vec<IpAddr>> {
     Err(io::Error::new(io::ErrorKind::TimedOut, format!("DNS {server} did not answer")))
 }
 
-/// The Station's own resolver settings with the missing «run as» line put in; None if
-/// nothing is missing (or it is not a resolver file at all).
+/// The Station's own resolver settings with a «run as» line that works on this system put in;
+/// None if the file is fine as it is (or it is not a resolver file at all). `passwd` is
+/// /etc/passwd.
 ///
 /// The firmware's unbound is restarted on every Wi-Fi reconnect with a file built from
 /// /data/unbound.conf.head. Where that file has no `username:`, unbound wants a user called
-/// «unbound», the system has none, and it never comes up again. Then nothing resolves, the
+/// «unbound»; where the system has none, it never comes up again. Then nothing resolves, the
 /// firmware decides there is no internet and resets Wi-Fi every three minutes — ten seconds
 /// offline each time: Alice answers late or not at all, the panel freezes, playlists load
-/// for ages. Seen on a Station Lite (2026-11-20); «nobody» is what the firmware's own
-/// default file says.
-pub fn with_resolver_user(conf: &str) -> Option<String> {
-    if conf.lines().any(|l| l.trim_start().starts_with("username:")) {
-        return None;
+/// for ages. Seen on a Station Lite (2026-11-20).
+///
+/// The user put in must exist too. 0.6.3–0.7.0 always wrote «nobody»: on a firmware that has
+/// the user «unbound» and no «nobody» this broke a resolver that worked — at the next
+/// reconnect (about an hour: the DHCP lease) unbound did not start, and again after every
+/// reboot. Alice stopped answering, the ring kept spinning; soundya still played through its
+/// own DNS (Station Mini 2, 2026-12). Now a file whose user exists is left alone, the line is
+/// added only when «unbound» is missing, and it says «nobody» only where there is one —
+/// otherwise "" (unbound then keeps running as root, as it was started). A «nobody» written
+/// by those versions on a system without it is replaced.
+pub fn with_resolver_user(conf: &str, passwd: &str) -> Option<String> {
+    let exists = |name: &str| passwd.lines().any(|l| l.split(':').next() == Some(name));
+    let current = conf
+        .lines()
+        .find_map(|l| l.trim_start().strip_prefix("username:"))
+        .map(|v| v.trim().trim_matches('"').trim());
+    match current {
+        Some(user) if user.is_empty() || exists(user) => return None,
+        None if exists("unbound") => return None,
+        _ => {}
     }
+    let user = if exists("nobody") { "nobody" } else { "" };
     let mut out = String::with_capacity(conf.len() + 24);
     let mut done = false;
     for line in conf.lines() {
+        if line.trim_start().starts_with("username:") {
+            continue;
+        }
         out.push_str(line);
         out.push('\n');
         if !done && line.trim_end() == "server:" {
-            out.push_str("\tusername: \"nobody\"\n");
+            out.push_str(&format!("\tusername: \"{user}\"\n"));
             done = true;
         }
     }
     done.then_some(out)
+}
+
+fn passwd() -> String {
+    crate::fsx::read_string(std::path::Path::new("/etc/passwd")).unwrap_or_default()
 }
 
 const RESOLVER_HEAD: &str = "/data/unbound.conf.head";
@@ -390,10 +414,10 @@ fn resolver_step(broken: bool, dead: u32, tried: u32, since_try: Option<Duration
     }
 }
 
-/// Puts the missing «username» into one resolver file; true if the file was changed.
+/// Puts a working «username» into one resolver file; true if the file was changed.
 fn fix_resolver_file(file: &str) -> bool {
     use std::path::Path;
-    let Some(fixed) = crate::fsx::read_string(Path::new(file)).and_then(|t| with_resolver_user(&t)) else { return false };
+    let Some(fixed) = crate::fsx::read_string(Path::new(file)).and_then(|t| with_resolver_user(&t, &passwd())) else { return false };
     // The firmware's file is kept beside it, once.
     if file == RESOLVER_HEAD && !crate::fsx::exists(Path::new("/data/unbound.conf.head.bak-soundya")) {
         let _ = crate::fsx::copy(Path::new(file), Path::new("/data/unbound.conf.head.bak-soundya"));
@@ -434,7 +458,7 @@ pub fn keep_local_resolver() {
             pause = 10;
             if fix_resolver_file(RESOLVER_HEAD) && told < 3 {
                 told += 1;
-                eprintln!("dns: {RESOLVER_HEAD}: the missing «username» is put in");
+                eprintln!("dns: {RESOLVER_HEAD}: a working «username» is put in");
             }
             let local = crate::fsx::read_string(Path::new("/etc/resolv.conf")).is_some_and(|t| t.lines().any(|l| l.trim() == "nameserver 127.0.0.1"));
             if !local || resolver_running() || query("ya.ru", "127.0.0.1").is_ok() {
@@ -448,7 +472,7 @@ pub fn keep_local_resolver() {
             }
             alive = 0;
             dead += 1;
-            let broken = crate::fsx::read_string(Path::new(RESOLVER_CONF)).is_some_and(|t| with_resolver_user(&t).is_some());
+            let broken = crate::fsx::read_string(Path::new(RESOLVER_CONF)).is_some_and(|t| with_resolver_user(&t, &passwd()).is_some());
             if resolver_step(broken, dead, tried, last_try.map(|t| t.elapsed())) == ResolverStep::Wait {
                 continue;
             }
@@ -456,7 +480,7 @@ pub fn keep_local_resolver() {
             last_try = Some(std::time::Instant::now());
             eprintln!("dns: the Station's resolver (unbound) is not running; names do not resolve");
             if fix_resolver_file(RESOLVER_CONF) {
-                eprintln!("dns: {RESOLVER_CONF}: the missing «username» is put in");
+                eprintln!("dns: {RESOLVER_CONF}: a working «username» is put in");
             }
             let started = std::process::Command::new(RESOLVER_INIT)
                 .arg("restart")
@@ -487,14 +511,33 @@ mod tests {
 
     #[test]
     fn the_resolver_gets_its_user() {
-        // /data/unbound.conf.head as found on a Station Lite.
+        // /data/unbound.conf.head as found on a Station Lite; its system has «nobody» only.
+        let lite = "root:x:0:0:root:/root:/bin/sh\nnobody:x:65534:65534:nobody:/:/bin/false\n";
         let head = "server:\nforward-zone:\n\tname: \".\"\n\tforward-addr: \"77.88.8.1\"\n";
-        let fixed = with_resolver_user(head).unwrap();
+        let fixed = with_resolver_user(head, lite).unwrap();
         assert_eq!(fixed, "server:\n\tusername: \"nobody\"\nforward-zone:\n\tname: \".\"\n\tforward-addr: \"77.88.8.1\"\n");
-        assert_eq!(with_resolver_user(&fixed), None, "done once");
+        assert_eq!(with_resolver_user(&fixed, lite), None, "done once");
         // The firmware's own default already has it; a file that is something else is left.
-        assert_eq!(with_resolver_user("server:\n\tverbosity: 1\n\tusername: \"nobody\"\n"), None);
-        assert_eq!(with_resolver_user("forward-zone:\n\tname: \".\"\n"), None);
+        assert_eq!(with_resolver_user("server:\n\tverbosity: 1\n\tusername: \"nobody\"\n", lite), None);
+        assert_eq!(with_resolver_user("forward-zone:\n\tname: \".\"\n", lite), None);
+    }
+
+    #[test]
+    fn a_working_resolver_is_not_broken() {
+        // The system has «unbound» (and no «nobody»): unbound starts as it is, nothing to put in.
+        let own = "root:x:0:0:root:/root:/bin/sh\nunbound:x:100:100::/:/bin/false\n";
+        let head = "server:\nforward-zone:\n\tname: \".\"\n";
+        assert_eq!(with_resolver_user(head, own), None);
+        // No «unbound» and no «nobody»: "" — unbound stays root instead of failing to start.
+        let bare = "root:x:0:0:root:/root:/bin/sh\n";
+        assert_eq!(with_resolver_user(head, bare).unwrap(), "server:\n\tusername: \"\"\nforward-zone:\n\tname: \".\"\n");
+        // A «nobody» written by 0.6.3–0.7.0 where there is none is taken back.
+        let ours = "server:\n\tusername: \"nobody\"\nforward-zone:\n\tname: \".\"\n";
+        assert_eq!(with_resolver_user(ours, own).unwrap(), "server:\n\tusername: \"\"\nforward-zone:\n\tname: \".\"\n");
+        assert_eq!(with_resolver_user(ours, bare).unwrap(), "server:\n\tusername: \"\"\nforward-zone:\n\tname: \".\"\n");
+        // "" and an existing user are fine.
+        assert_eq!(with_resolver_user("server:\n\tusername: \"\"\n", bare), None);
+        assert_eq!(with_resolver_user("server:\n\tusername: \"unbound\"\n", own), None);
     }
 
     #[test]

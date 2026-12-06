@@ -1322,8 +1322,13 @@ fn transport(text: &str) -> Option<Intent> {
     if first == "пауза" || has(&["пауз"]) && !has(&["сними"]) {
         return Some(Intent::Pause);
     }
+    // «Выключись», «отключись», «перестань» stop Yandex Music, and users say them to SoundCloud
+    // too; so does a bare «выключи» / «отключи». With other words after them they are about
+    // something else («отключись от впн», «выключись через час» are taken before this).
+    let alone = words.len() == 1 || words[1..].iter().all(|w| matches!(*w, "уже" | "играть" | "петь"));
     if matches!(first, "стоп" | "хватит" | "останови" | "остановись" | "приостанови" | "замолчи")
-        || (matches!(first, "выключи" | "останови" | "прекрати") && music)
+        || (matches!(first, "выключись" | "выключайся" | "отключись" | "отключайся" | "замолкни" | "перестань" | "прекрати" | "выключи" | "отключи") && alone)
+        || (matches!(first, "выключи" | "отключи" | "останови" | "прекрати") && music)
     {
         return Some(Intent::Pause);
     }
@@ -3442,6 +3447,16 @@ mod tests {
         }
         for s in ["что сейчас играет", "почему музыка на паузе", "выключи свет", "переключи канал на телевизоре"] {
             assert_eq!(transport(&normalize(s)), None, "{s}");
+        }
+        // What stops Yandex Music stops SoundCloud too (only «стоп» did).
+        for s in ["стоп", "хватит", "Алиса, хватит.", "хватит уже", "выключись", "Алиса, выключись", "выключайся", "отключись",
+                  "выключи", "отключи", "перестань играть", "прекрати", "замолкни", "отключи музыку"] {
+            assert_eq!(intent(s, true), Some(Intent::Pause), "{s}");
+            assert_eq!(intent(s, false), Some(Intent::Pause), "{s}");
+        }
+        // With more words they are about something else.
+        for s in ["выключись через час", "выключи все", "отключи свет", "выключи телевизор", "отключись от впн"] {
+            assert_ne!(intent(s, false), Some(Intent::Pause), "{s}");
         }
         assert_eq!(intent("следующий трек", false), Some(Intent::Next));
         for s in ["включи свет", "поставь таймер на пять минут", "включи блютуз", "какая погода"] {

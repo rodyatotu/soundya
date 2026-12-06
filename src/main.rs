@@ -4524,8 +4524,12 @@ fn send(line: &str) -> i32 {
 }
 
 fn main() {
+    // Not `std::env::args()`: it panics on an argument that is not UTF-8, and `adb shell` on
+    // the speaker sometimes loses a byte of typed Cyrillic («soundya play убили рубль» came as
+    // «ру\xD0бль» and soundya died with «called `Result::unwrap()` on an `Err`»).
+    let raw: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    let all: Vec<String> = raw.iter().map(|a| a.to_string_lossy().into_owned()).collect();
     // Started by shairport-sync as `avahi-publish-service` (see airplay.rs).
-    let all: Vec<String> = std::env::args().collect();
     if all.first().is_some_and(|a| a.rsplit('/').next() == Some("avahi-publish-service")) {
         std::process::exit(airplay::publisher_main(&all[1..]));
     }
@@ -4541,7 +4545,15 @@ fn main() {
             signal(15, SIG_DFL); // SIGTERM
         }
     }
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    if raw.iter().skip(1).any(|a| a.to_str().is_none()) {
+        eprintln!(
+            "the command came garbled (not UTF-8: {:?}): the terminal lost part of a letter. Type it again; \
+             with Cyrillic over `adb shell` it is safer to run it in one go: adb shell soundya play «…»",
+            all.get(1..).unwrap_or_default().join(" ")
+        );
+        std::process::exit(2);
+    }
+    let args: Vec<String> = all.get(1..).unwrap_or_default().to_vec();
     let (cmd, rest) = match args.split_first() {
         Some((c, r)) => (c.as_str(), r.join(" ")),
         None => ("help", String::new()),
